@@ -12,5 +12,5 @@ self.BUDGET_CONFIG = {
   // Clé publique « Certificats Web Push » (Paramètres du projet > Cloud Messaging)
   vapidKey: "BI-aW7DRYdB4YapLtGZtFEcIT3rfbuztNlvdGZn5E5pB6PV77825r05TkgIMcpJL2tTPlVysLzHNOUwuw-48p80",
   // Adresse de l'application web Apps Script du Google Sheet (se termine par /exec)
-  scriptUrl: "A_REMPLIR"
+  scriptUrl: "https://script.google.com/macros/s/AKfycbyNQWKt9GkJmkqtHDSPmayY8QCvbx2jWqHy8xcVIJUXK6S51wieNCXZNQY4RvVdvswQGQ/exec"
 };
