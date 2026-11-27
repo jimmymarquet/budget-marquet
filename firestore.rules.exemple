@@ -1,0 +1,51 @@
+rules_version = '2';
+// Accès réservé aux deux comptes Google du foyer. Remplacer les deux adresses ci-dessous.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function membre() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in ['ADRESSE_1@gmail.com', 'ADRESSE_2@gmail.com'];
+    }
+    function moi() { return request.auth.uid; }
+
+    // Paramètres du foyer (listes, objectifs) : lecture et modification par les deux membres.
+    match /foyers/marquet { allow read, write: if membre(); }
+
+    // Budgets envoyés, un document par mois (AAAA-MM).
+    match /foyers/marquet/mois/{mois} {
+      allow read: if membre();
+      allow write: if membre() && mois.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    // Brouillons : chacun ne voit et ne modifie que les siens.
+    match /foyers/marquet/brouillons/{id} {
+      allow read, delete: if membre() && resource.data.uid == moi();
+      allow create, update: if membre() && request.resource.data.uid == moi();
+    }
+
+    // Dépenses et entrées réelles : ajout signé par l'auteur, montant positif.
+    match /foyers/marquet/mouvements/{id} {
+      allow read, delete: if membre();
+      allow create: if membre()
+        && request.resource.data.uid == moi()
+        && request.resource.data.montant is number
+        && request.resource.data.montant > 0
+        && request.resource.data.sens in ['Dépense', 'Entrée'];
+    }
+
+    // Journal : on ajoute, on ne modifie jamais.
+    match /foyers/marquet/journal/{id} {
+      allow read: if membre();
+      allow create: if membre() && request.resource.data.uid == moi();
+    }
+
+    // Téléphones à notifier : chacun gère sa propre fiche.
+    match /foyers/marquet/membres/{uid} {
+      allow read: if membre();
+      allow write: if membre() && uid == moi();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

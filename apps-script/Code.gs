@@ -1,0 +1,239 @@
+/**
+ * Budget Marquet : pont entre l'appli et le Google Sheet « Budget Familial MARQUET ».
+ * - Recopie dans le fichier chaque budget envoyé, chaque dépense / entrée et chaque renommage.
+ * - Envoie la notification au téléphone de l'autre.
+ * Gratuit : tourne sur le compte Google de Jimmy, sans serveur ni carte bancaire.
+ *
+ * Propriétés du script à remplir (Paramètres du projet > Propriétés du script) :
+ *   FIREBASE_API_KEY     la valeur apiKey de firebaseConfig
+ *   FIREBASE_PROJECT_ID  la valeur projectId de firebaseConfig
+ *   MEMBRES              adresse1=Jimmy,adresse2=Jennifer
+ *   APP_URL              adresse de l'appli (https://<projet>.web.app), pour ouvrir l'appli depuis la notification
+ */
+
+var FORMULE_REEL = '=IF(COUNTIF(Mv_IDLigne,INDEX($A:$A,ROW()))=0,"",SUMIFS(Mv_Montant,Mv_IDLigne,INDEX($A:$A,ROW()),Mv_Sens,"Dépense")-SUMIFS(Mv_Montant,Mv_IDLigne,INDEX($A:$A,ROW()),Mv_Sens,"Entrée"))';
+var FORMULE_RESTE = '=IF(INDEX($K:$K,ROW())="","",INDEX($J:$J,ROW())/CHOOSE(MATCH(INDEX($I:$I,ROW()),{"Mensuel","Trimestriel","Semestriel","Annuel"},0),1,3,6,12)-INDEX($K:$K,ROW()))';
+var MOIS_FR = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+
+// Colonnes (1 = A) touchées par le renommage d'une valeur de liste.
+var RENOMMAGE = {
+  comptes:          [['Revenus', 6], ['Épargne', 6], ['Prélèvements', 5], ['Répartition', 5], ['Paramètres', 1]],
+  typesPrelevement: [['Prélèvements', 6], ['Paramètres', 2]],
+  types:            [['Épargne', 7], ['Prélèvements', 7], ['Répartition', 6], ['Paramètres', 3]],
+  parties:          [['Prélèvements', 3], ['Paramètres', 4]],
+  sources:          [['Revenus', 3], ['Paramètres', 5]],
+  groupes:          [['Revenus', 5], ['Prélèvements', 8], ['Paramètres', 7]],
+  enveloppes:       [['Épargne', 3], ['Paramètres', 9]]
+};
+var COL_PARAM = { comptes:1, typesPrelevement:2, types:3, parties:4, sources:5, frequences:6, groupes:7, membres:8, enveloppes:9 };
+
+/* ---------- Point d'entrée ---------- */
+function doPost(e) {
+  var out;
+  try {
+    var req = JSON.parse(e.postData.contents);
+    var who = verifier_(req.idToken);
+    var lock = LockService.getScriptLock(); lock.waitLock(25000);
+    try {
+      switch (req.action) {
+        case 'lireSheet': out = lireSheet_(); break;
+        case 'envoi': out = envoi_(who, req); break;
+        case 'mouvement': out = mouvement_(who, req.mvt); break;
+        case 'mouvementSuppr': out = mouvementSuppr_(who, req); break;
+        case 'renommage': out = renommage_(who, req); break;
+        case 'ajoutListe': out = ajoutListe_(who, req); break;
+        case 'enregistrerTelephone': out = enregistrerTelephone_(who, req.token); break;
+        default: throw new Error('Action inconnue : ' + req.action);
+      }
+    } finally { lock.releaseLock(); }
+  } catch (err) {
+    out = { ok: false, error: String(err.message || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  return ContentService.createTextOutput('Budget Marquet : le script fonctionne.');
+}
+
+/* ---------- Sécurité : seul un compte Google autorisé peut appeler le script ---------- */
+function membres_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('MEMBRES') || '';
+  var map = {};
+  raw.split(',').forEach(function (p) { var kv = p.split('='); if (kv.length === 2) map[kv[0].trim().toLowerCase()] = kv[1].trim(); });
+  return map;
+}
+function verifier_(idToken) {
+  if (!idToken) throw new Error('Connexion requise.');
+  var key = PropertiesService.getScriptProperties().getProperty('FIREBASE_API_KEY');
+  var r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(key), {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true
+  });
+  if (r.getResponseCode() !== 200) throw new Error('Jeton de connexion invalide ou expiré.');
+  var u = (JSON.parse(r.getContentText()).users || [])[0];
+  if (!u || !u.emailVerified) throw new Error('Compte non vérifié.');
+  var email = String(u.email).toLowerCase(), nom = membres_()[email];
+  if (!nom) throw new Error('Compte non autorisé.');
+  return { email: email, nom: nom };
+}
+
+/* ---------- Outils fichier ---------- */
+function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
+function onglet_(nom) { var s = ss_().getSheetByName(nom); if (!s) throw new Error('Onglet introuvable : ' + nom); return s; }
+function moisDate_(k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, 1); }
+function moisCle_(d) { if (!(d instanceof Date)) d = new Date(d); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); }
+function moisLabel_(k) { var p = k.split('-'); return MOIS_FR[+p[1] - 1] + ' ' + p[0]; }
+function ms_(d) { return d instanceof Date ? d.getTime() : (d ? new Date(d).getTime() : Date.now()); }
+function eur_(n) { return (Math.round(n * 100) / 100).toFixed(2).replace('.', ',') + ' €'; }
+function liste_(col) {
+  var s = onglet_('Paramètres'), last = s.getLastRow();
+  if (last < 2) return [];
+  return s.getRange(2, col, last - 1, 1).getValues().map(function (r) { return r[0]; }).filter(function (v) { return v !== '' && v !== null; }).map(String);
+}
+function params_() {
+  var p = {};
+  Object.keys(COL_PARAM).forEach(function (k) { p[k] = liste_(COL_PARAM[k]); });
+  return p;
+}
+// Supprime toutes les lignes d'un mois (colonne B) dans un onglet, par blocs.
+function supprimerMois_(s, k) {
+  var last = s.getLastRow(); if (last < 2) return;
+  var vals = s.getRange(2, 2, last - 1, 1).getValues();
+  for (var i = vals.length - 1; i >= 0; ) {
+    if (vals[i][0] && moisCle_(vals[i][0]) === k) {
+      var end = i; while (i - 1 >= 0 && vals[i - 1][0] && moisCle_(vals[i - 1][0]) === k) i--;
+      s.deleteRows(i + 2, end - i + 1); i--;
+    } else i--;
+  }
+}
+// Ajoute des lignes en bas, puis pose les formules sur les colonnes indiquées.
+function ajouter_(s, rows, formules) {
+  if (!rows.length) return;
+  var start = s.getLastRow() + 1;
+  s.getRange(start, 1, rows.length, rows[0].length).setValues(rows);
+  (formules || []).forEach(function (f) { s.getRange(start, f[0], rows.length, 1).setFormula(f[1]); });
+}
+function journal_(rows) {
+  if (!rows.length) return;
+  var s = onglet_('Journal');
+  s.getRange(s.getLastRow() + 1, 1, rows.length, 8).setValues(rows);
+}
+
+/* ---------- Lecture complète (import initial dans l'appli) ---------- */
+function lireSheet_() {
+  var p = params_();
+  var obj = onglet_('Paramètres').getRange('L2:M6').getValues();
+  p.objectifs = { besoins: +obj[0][1] || 0.5, envies: +obj[1][1] || 0.3, epargne: +obj[2][1] || 0.2, chargesFixes: +obj[3][1] || 0.45, seuilReste: +obj[4][1] || 50 };
+  var typeIdx = function (v, def) { var i = p.types.indexOf(String(v)); return i < 0 ? def : i; };
+  var mois = {};
+  var m = function (d) { var k = moisCle_(d); if (!mois[k]) mois[k] = { revenus: [], epargne: [], prelevements: [], repartition: [] }; return mois[k]; };
+  var data = function (nom) { var s = onglet_(nom), last = s.getLastRow(); return last < 2 ? [] : s.getRange(2, 1, last - 1, s.getLastColumn()).getValues().filter(function (r) { return r[0] && r[1]; }); };
+  data('Revenus').forEach(function (r) { m(r[1]).revenus.push({ id: String(r[0]), source: String(r[2]), montant: +r[3] || 0, groupe: String(r[4] || 'Foyer'), compte: String(r[5] || ''), note: String(r[6] || ''), par: String(r[7] || ''), le: ms_(r[8]) }); });
+  data('Épargne').forEach(function (r) { m(r[1]).epargne.push({ id: String(r[0]), enveloppe: String(r[2]), montant: +r[3] || 0, pct: +r[4] || 0, compte: String(r[5] || ''), type: typeIdx(r[6], 2), note: String(r[8] || ''), par: String(r[9] || ''), le: ms_(r[10]) }); });
+  data('Prélèvements').forEach(function (r) { var pi = p.parties.indexOf(String(r[2])); m(r[1]).prelevements.push({ id: String(r[0]), partie: pi < 0 ? 0 : pi, nom: String(r[3]), compte: String(r[4] || ''), typePrel: String(r[5] || ''), type: typeIdx(r[6], 0), groupe: String(r[7] || 'Foyer'), frequence: String(r[8] || 'Mensuel'), montant: +r[9] || 0, note: String(r[12] || ''), par: String(r[13] || ''), le: ms_(r[14]) }); });
+  data('Répartition').forEach(function (r) { m(r[1]).repartition.push({ id: String(r[0]), poste: String(r[2]), pct: +r[3] || 0, compte: String(r[4] || ''), type: typeIdx(r[5], 1), note: String(r[7] || ''), par: String(r[8] || ''), le: ms_(r[9]) }); });
+  var envS = onglet_('Envois'), envLast = envS.getLastRow();
+  if (envLast >= 2) envS.getRange(2, 1, envLast - 1, 5).getValues().forEach(function (r) { if (r[0] && mois[moisCle_(r[0])]) mois[moisCle_(r[0])].envoi = { version: +r[1] || 1, par: String(r[2] || ''), le: ms_(r[3]), commentaire: String(r[4] || ''), nbModifs: 0 }; });
+  var mouvements = data('Mouvements').filter(function (r) { return !/^Exemple/i.test(String(r[4])); }).map(function (r) {
+    return { id: String(r[0]), mois: moisCle_(r[1]), ligneId: String(r[2]), onglet: String(r[3]), nom: String(r[4]), sens: String(r[5]) === 'Entrée' ? 'Entrée' : 'Dépense', montant: Math.abs(+r[6] || 0), par: String(r[7] || ''), le: ms_(r[8]) };
+  }).filter(function (x) { return x.montant > 0; });
+  return { ok: true, parametres: p, mois: mois, mouvements: mouvements };
+}
+
+/* ---------- Envoi du budget : remplace les lignes du mois dans les 4 onglets ---------- */
+function envoi_(who, req) {
+  var k = req.mois, d = req.data, md = moisDate_(k), p = params_();
+  var t = function (i) { return p.types[i] || ''; }, pa = function (i) { return p.parties[i] || ''; };
+  var le = function (x) { return new Date(x.le || Date.now()); };
+  var rev = d.revenus.map(function (x) { return [x.id, md, x.source, +x.montant || 0, x.groupe || '', x.compte || '', x.note || '', x.par || who.nom, le(x)]; });
+  var ep = d.epargne.map(function (x) { return [x.id, md, x.enveloppe, +x.montant || '', +x.pct || 0, x.compte || '', t(x.type), '', x.note || '', x.par || who.nom, le(x)]; });
+  var pre = d.prelevements.map(function (x) { return [x.id, md, pa(x.partie), x.nom, x.compte || '', x.typePrel || '', t(x.type), x.groupe || '', x.frequence || 'Mensuel', +x.montant || 0, '', '', x.note || '', x.par || who.nom, le(x)]; });
+  var rep = d.repartition.map(function (x) { return [x.id, md, x.poste, +x.pct || 0, x.compte || '', t(x.type), '', x.note || '', x.par || who.nom, le(x)]; });
+  [['Revenus', rev, []], ['Épargne', ep, [[8, FORMULE_REEL]]], ['Prélèvements', pre, [[11, FORMULE_REEL], [12, FORMULE_RESTE]]], ['Répartition', rep, [[7, FORMULE_REEL]]]].forEach(function (o) {
+    var s = onglet_(o[0]); supprimerMois_(s, k); ajouter_(s, o[1], o[2]);
+  });
+  // Ligne du mois dans Envois
+  var env = d.envoi || {}, es = onglet_('Envois'), last = es.getLastRow(), row = 0;
+  if (last >= 2) es.getRange(2, 1, last - 1, 1).getValues().forEach(function (r, i) { if (r[0] && moisCle_(r[0]) === k) row = i + 2; });
+  var line = [[md, env.version || 1, who.nom, new Date(env.le || Date.now()), env.commentaire || '']];
+  if (row) es.getRange(row, 1, 1, 5).setValues(line); else es.getRange(last + 1, 1, 1, 5).setValues(line);
+  // Journal
+  var j = (req.changes || []).map(function (c) { return [new Date(c.le || Date.now()), c.par || who.nom, c.action || '', c.onglet || '', c.ligneId || '', c.champ || '', c.ancien || '', c.nouveau || '']; });
+  j.push([new Date(), who.nom, 'Envoi', 'Envois', '', 'Version', String((env.version || 1) - 1), String(env.version || 1)]);
+  journal_(j);
+  var n = (req.changes || []).length;
+  notifier_(who, 'Budget de ' + moisLabel_(k), who.nom + ' a envoyé le budget (' + n + ' modification' + (n > 1 ? 's' : '') + ').');
+  return { ok: true };
+}
+
+/* ---------- Mouvements réels ---------- */
+function mouvement_(who, x) {
+  var s = onglet_('Mouvements');
+  ajouter_(s, [[x.id, moisDate_(x.mois), x.ligneId, x.onglet, x.nom, x.sens === 'Entrée' ? 'Entrée' : 'Dépense', Math.abs(+x.montant), who.nom, new Date(x.le || Date.now())]]);
+  journal_([[new Date(), who.nom, 'Mouvement', 'Mouvements', x.id, x.sens, '', String(x.montant)]]);
+  var signe = x.sens === 'Entrée' ? '+' : '−';
+  notifier_(who, who.nom + ' · ' + (x.ligneNom || 'Budget'), x.nom + ' ' + signe + eur_(x.montant) + (typeof x.resteApres === 'number' ? ' (reste ' + eur_(x.resteApres) + ')' : ''));
+  return { ok: true };
+}
+function mouvementSuppr_(who, req) {
+  var s = onglet_('Mouvements'), last = s.getLastRow();
+  if (last >= 2) {
+    var ids = s.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === req.id) s.deleteRow(i + 2);
+  }
+  journal_([[new Date(), who.nom, 'Suppression', 'Mouvements', req.id, '', req.nomMvt || '', '']]);
+  return { ok: true };
+}
+
+/* ---------- Listes ---------- */
+function renommage_(who, req) {
+  var cibles = RENOMMAGE[req.liste]; if (!cibles) throw new Error('Liste inconnue : ' + req.liste);
+  cibles.forEach(function (c) {
+    var s = onglet_(c[0]), last = s.getLastRow(); if (last < 2) return;
+    s.getRange(2, c[1], last - 1, 1).createTextFinder(String(req.ancien)).matchEntireCell(true).matchCase(true).replaceAllWith(String(req.nouveau));
+  });
+  journal_([[new Date(), who.nom, 'Renommage', 'Paramètres', '', req.liste, req.ancien, req.nouveau]]);
+  return { ok: true };
+}
+function ajoutListe_(who, req) {
+  var col = COL_PARAM[req.liste]; if (!col) throw new Error('Liste inconnue : ' + req.liste);
+  var n = liste_(col).length;
+  onglet_('Paramètres').getRange(n + 2, col).setValue(req.valeur);
+  journal_([[new Date(), who.nom, 'Ajout', 'Paramètres', '', req.liste, '', req.valeur]]);
+  return { ok: true };
+}
+
+/* ---------- Notifications (Firebase Cloud Messaging, gratuit) ---------- */
+function enregistrerTelephone_(who, token) {
+  if (!token) throw new Error('Jeton de notification manquant.');
+  var props = PropertiesService.getScriptProperties(), key = 'TEL_' + who.email;
+  var list = JSON.parse(props.getProperty(key) || '[]').filter(function (t) { return t !== token; });
+  list.unshift(token); props.setProperty(key, JSON.stringify(list.slice(0, 5)));
+  return { ok: true };
+}
+function notifier_(who, titre, texte) {
+  var props = PropertiesService.getScriptProperties(), projet = props.getProperty('FIREBASE_PROJECT_ID'), appUrl = props.getProperty('APP_URL') || '';
+  var autres = Object.keys(membres_()).filter(function (e) { return e !== who.email; });
+  autres.forEach(function (email) {
+    var key = 'TEL_' + email, tokens = JSON.parse(props.getProperty(key) || '[]'), gardes = [];
+    tokens.forEach(function (token) {
+      var msg = { message: { token: token, notification: { title: titre, body: texte }, webpush: { notification: { icon: appUrl ? appUrl.replace(/\/?$/, '/') + 'icons/icon-192.png' : undefined, tag: 'budget' } } } };
+      if (/^https:/.test(appUrl)) msg.message.webpush.fcm_options = { link: appUrl };
+      var r = UrlFetchApp.fetch('https://fcm.googleapis.com/v1/projects/' + projet + '/messages:send', {
+        method: 'post', contentType: 'application/json', payload: JSON.stringify(msg), muteHttpExceptions: true,
+        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': projet }
+      });
+      var code = r.getResponseCode();
+      if (code === 404 || (code === 400 && /UNREGISTERED|INVALID_ARGUMENT/.test(r.getContentText()))) return; // téléphone désinscrit : on l'oublie
+      if (code !== 200) console.warn('FCM ' + code + ' ' + r.getContentText());
+      gardes.push(token);
+    });
+    props.setProperty(key, JSON.stringify(gardes));
+  });
+}
+
+/* ---------- Test manuel depuis l'éditeur : vérifie l'accès au fichier ---------- */
+function testerFichier() {
+  var r = lireSheet_();
+  console.log('Paramètres : ' + r.parametres.comptes.length + ' comptes, ' + Object.keys(r.mois).length + ' mois, ' + r.mouvements.length + ' mouvements.');
+}
