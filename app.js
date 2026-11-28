@@ -332,12 +332,20 @@ function bilan(){
 }
 
 /* ---------- Mon mois ---------- */
-const STEPS = () => { const p = P().parties; return [{id:'rev',n:'Revenus'},{id:'env',n:'Épargne & enveloppes'},{id:0,n:p[0]},{id:1,n:p[1]},{id:2,n:p[2]},{id:'rep',n:'Répartition du reste'}]; };
+const STEPS = () => { const p = P().parties; return [{id:'rev',n:'Revenus'},{id:'env',n:'Épargne & enveloppes'},{id:0,n:p[0]},{id:1,n:p[1]},{id:2,n:p[2]},{id:'rep',n:'Répartition du reste'},{id:'recap',n:'Récapitulatif'}]; };
 const head = (t, v, hint) => `<div class="sechead"><div class="sp"><h2>${esc(t)}</h2></div><div class="total num">${eur(v,2)}</div></div><p class="muted small" style="margin:0 0 4px">${esc(hint)}</p>`;
 function mois(){
   const c = calc(cur), st = STEPS(), cs = st[step]; let body = '';
   if (cs.id === 'rev') body = head('Revenus du mois', c.R, 'Salaires, loyer perçu, CAF…') + `<div class="list">${c.m.revenus.map(r=>`<button class="item" data-edit="rev" data-id="${r.id}"><div class="sp"><div class="t">${esc(r.source)}</div><div class="m">${esc(r.groupe||'')}${r.compte?' · crédité sur '+esc(r.compte):''}</div></div><div class="a num">${eur(r.montant,2)}<small>${pct(r.montant/(c.R||1),1)}</small></div></button>`).join('')}</div><button class="add" data-add="rev">+ Ajouter un revenu</button>`;
   else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus. Chaque ligne est un budget : son montant s\'ajoute à l\'onglet Budget à la mise à jour.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+' des revenus':''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
+  else if (cs.id === 'recap') { const pend = isPending(cur), delta = budgetDelta(), dTot = delta.reduce((a,x)=>a+x.v,0), v = F.months[cur]?.envoi;
+    const kp = (t, val, bad) => `<div class="card kpi" style="box-shadow:none;background:var(--bg)"><h3>${esc(t)}</h3><div class="v num" style="font-size:20px;${bad?'color:var(--bad)':''}">${eur(val)}</div></div>`;
+    body = `<div class="sechead"><div class="sp"><h2>Récapitulatif de ${mLabel(cur)}</h2></div></div>
+      <p class="muted small" style="margin:0 0 10px">${pend ? 'Vérifiez, puis lancez : les budgets sont crédités, le fichier Excel est mis à jour et ' + other() + ' est prévenu(e).' : 'Budgets à jour' + (v ? ', mis à jour par ' + esc(v.par) + ' le ' + new Date(v.le).toLocaleDateString('fr-FR',{day:'numeric',month:'long'}) : '') + '. Toute modification d\'une étape repasse en configuration.'}</p>
+      <div class="kpis" style="margin-bottom:12px">${kp('Revenus', c.R)}${kp('Épargne & enveloppes', c.E)}${kp(P().parties[0] + ' + ' + P().parties[1].toLowerCase(), c.sec[0]+c.sec[1])}${kp(P().parties[2], c.sec[2])}${kp('Répartition du reste', c.RP)}${kp('Reste non réparti', c.nonReparti, c.reste<0)}</div>
+      ${pend ? (delta.length ? `<h3 style="margin-bottom:2px">Ajouté aux budgets : ${dTot>=0?'+':''}${eur(dTot,2)}</h3><div class="list">${delta.map(x=>`<div class="item" style="cursor:default;padding:7px 0"><div class="sp small">${esc(x.nom)}</div><b class="num small">${x.v>0?'+':''}${eur(x.v,2)}</b></div>`).join('')}</div>` : '<p class="muted small">Aucun montant de budget ne change.</p>') : ''}
+      ${c.pctTot > 1.0005 ? '<div class="note" style="color:var(--bad);margin-top:10px">La répartition du reste dépasse 100 %. Corrigez-la à l\'étape précédente.</div>' : ''}
+      ${pend ? `<button class="btn" data-send style="width:100%;margin-top:14px" ${c.pctTot > 1.0005?'disabled':''}>${majLabel(cur)}</button>` : ''}`; }
   else if (cs.id === 'rep') { const over = c.pctTot > 1.0005;
     body = head(cs.n, c.RP, `Ce qui reste après tout le reste (${eur(c.reste,2)}), partagé en pourcentages. Maximum 100 %. Chaque part est un budget de l'onglet Budget.`) +
       `<div class="pctmeter"><i style="width:${Math.min(c.pctTot,1)*100}%;background:${over?'var(--bad)':Math.abs(c.pctTot-1)<.0005?'var(--ok)':'var(--warn)'}"></i></div>
@@ -348,8 +356,8 @@ function mois(){
     body = head(cs.n, c.sec[cs.id], hint) + `<div class="list">${L.map(l=>`<button class="item" data-edit="prel" data-id="${l.id}"><span class="tag t-${l.type}"></span><div class="sp"><div class="t">${esc(l.nom)}</div><div class="m">${esc(l.compte)} · ${esc(l.typePrel)}</div></div><div class="a num">${eur(mens(l),2)}<small>${l.frequence!=='Mensuel'?eur(l.montant)+' / '+esc(l.frequence.toLowerCase()):'par mois'}</small></div></button>`).join('')}</div><button class="add" data-add="prel">+ Ajouter un prélèvement</button>`; }
   return `<nav class="steps" aria-label="Étapes">${st.map((x,i)=>`<button class="step" data-step="${i}" aria-current="${i===step?'step':'false'}"><b>${i+1}</b>${esc(x.n)}</button>`).join('')}</nav>
   <section class="card">${body}</section>
-  ${step===st.length-1 ? virCard(c.m, 'Récapitulatif des virements', 'Ce qu\'il faudra verser sur chaque compte pour ' + mLabel(cur) + ' avec cette configuration.') : ''}
-  <div class="navsteps"><button class="btn ghost" data-go="-1" ${step===0?'disabled':''}>Précédent</button><span class="sp"></span>${step===st.length-1 ? (isPending(cur)?`<button class="btn" data-send>${majLabel(cur)}</button>`:'<button class="btn" disabled>Budgets à jour ✓</button>') : '<button class="btn" data-go="1">Étape suivante</button>'}</div>
+  ${cs.id==='recap' ? virCard(c.m, 'Virements à faire', 'Ce qu\'il faudra verser sur chaque compte pour ' + mLabel(cur) + ' avec cette configuration.') : ''}
+  <div class="navsteps"><button class="btn ghost" data-go="-1" ${step===0?'disabled':''}>Précédent</button><span class="sp"></span>${step===st.length-1 ? (isPending(cur)?`<button class="btn" data-send>${majLabel(cur)}</button>`:'<button class="btn" disabled>Budgets à jour ✓</button>') : step===st.length-2 ? '<button class="btn" data-go="1">Voir le récapitulatif</button>' : '<button class="btn" data-go="1">Étape suivante</button>'}</div>
   <div class="restebar"><div class="sp"><div class="small" style="opacity:.75">Reste après dépenses et épargne</div><div class="total num" style="${c.reste<0?'color:var(--bad)':''}">${eur(c.reste,2)}</div></div><div class="small num" style="text-align:right;opacity:.85">${pct(c.reste/(c.R||1),1)}<br>des revenus</div></div>`;
 }
 
@@ -454,7 +462,7 @@ function reglages(){
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 11.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 12.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
@@ -462,7 +470,7 @@ function reglages(){
 function bindView(){
   const v = $('#view');
   v.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{step=+b.dataset.step;render();});
-  v.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{step=Math.max(0,Math.min(5,step+ +b.dataset.go));render();window.scrollTo({top:0});});
+  v.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{step=Math.max(0,Math.min(STEPS().length-1,step+ +b.dataset.go));render();window.scrollTo({top:0});});
   v.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEditor(b.dataset.edit,b.dataset.id));
   v.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openEditor(b.dataset.add,null));
   v.querySelectorAll('[data-ren]').forEach(b=>b.onclick=()=>renameList(b.dataset.ren,+b.dataset.i));
@@ -559,12 +567,16 @@ function openNewBudget(){
   document.querySelectorAll('[data-nb]').forEach(b => b.onclick = () => { const r = R[+b.dataset.nb]; step = r[3]; openEditor(r[0], null, { fromBudget:true, titre:r[1], partie:r[4] }); });
 }
 
+// Ce que la prochaine mise à jour ajoutera à chaque budget (écart avec la dernière version mise à jour).
+function budgetDelta(){
+  const c = calc(cur); if (!c) return [];
+  const now = allocOf(monthData(cur)), before = F.months[cur]?.applique ? allocOf(F.months[cur]) : {}, noms = {};
+  envLines(c).forEach(l=>noms[l.bid] = l.nom);
+  return Object.keys({...now, ...before}).map(bid=>({ nom: noms[bid] || Object.values(budgets()).find(b=>b.bid===bid)?.nom || bid, v:(now[bid]||0)-(before[bid]||0) })).filter(x=>Math.abs(x.v)>0.005).sort((a,b)=>b.v-a.v);
+}
 function openSend(){
   const c = calc(cur), L = F.drafts[cur]?.changes || [], over = c.pctTot > 1.0005, premier = !F.months[cur]?.applique;
-  const now = allocOf(monthData(cur)), before = premier ? {} : allocOf(F.months[cur]), noms = {};
-  envLines(c).forEach(l=>noms[l.bid] = l.nom);
-  const delta = Object.keys({...now, ...before}).map(bid=>({ nom: noms[bid] || Object.values(budgets()).find(b=>b.bid===bid)?.nom || bid, v:(now[bid]||0)-(before[bid]||0) })).filter(x=>Math.abs(x.v)>0.005).sort((a,b)=>b.v-a.v);
-  const dTot = delta.reduce((a,x)=>a+x.v,0);
+  const delta = budgetDelta(), dTot = delta.reduce((a,x)=>a+x.v,0);
   sheet(`<h2>${premier?'Commencer la budgétisation de':'Mettre à jour le budget de'} ${mLabel(cur)} ?</h2>
   <p class="muted small" style="margin:6px 0 12px">Les montants ci-dessous ${dTot>=0?'s\'ajoutent':'s\'appliquent'} aux budgets, sur les deux téléphones et dans le fichier Excel. ${other()} recevra une notification.</p>
   <div class="kpis" style="margin-bottom:12px">
