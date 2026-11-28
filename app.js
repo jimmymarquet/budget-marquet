@@ -341,14 +341,14 @@ function budget(){
   const groups = (keyFn, subFn, order, labelFn = k=>k) => { const g = {}; vis.forEach(b=>{ const k = keyFn(b); (g[k] = g[k]||[]).push(b); });
     const keys = order ? order.filter(k=>g[k]) : Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr'));
     return keys.map((k,i)=>{ const L = g[k].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')), t = L.reduce((x,b)=>x+bVal(b),0);
-      return `<details class="card grp" ${i===0||keys.length<4?'open':''}><summary><div class="sp"><div class="t" style="font-weight:700">${esc(labelFn(k))}</div><div class="m">${L.length} budget${L.length>1?'s':''}</div></div><b class="total num" style="font-size:18px">${eur(t,2)}</b></summary><div class="list">${L.map(b=>bItem(b, subFn(b))).join('')}</div></details>`; }).join(''); };
+      return `<details class="card grp" ${i===0||keys.length<4?'open':''}><summary><div class="sp"><div class="t" style="font-weight:700">${esc(labelFn(k))}</div><div class="m">${L.length} budget${L.length>1?'s':''}</div></div><b class="total num ${t<-0.005?'neg':''}" style="font-size:18px">${eur(t,2)}</b></summary><div class="list">${L.map(b=>bItem(b, subFn(b))).join('')}</div></details>`; }).join(''); };
   let body;
   if (!vis.length) body = `<section class="card empty"><h2>Aucun budget pour l'instant</h2><p class="muted small">Les budgets viennent de Mon mois : Épargne & enveloppes, ${esc(P().parties[2])} et Répartition du reste. Configurez le mois, puis « ${majLabel(cur)} ».</p></section>`;
   else if (budgetMode==='compte') body = groups(b=>b.compte, b=>b.sec);
   else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
   else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
     body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):'Budget général (cumul de tous les mois)'}</h3><div class="big num">${eur(tot,2)}</div>
+  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):'Budget général (cumul de tous les mois)'}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
     <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
     ${vueSeg}${vis.length?'<button class="btn ghost" id="initBud" style="margin-top:10px;width:100%;background:rgba(255,255,255,.92)">Saisir les montants actuels de mes comptes</button>':''}</section>
   <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée, modifier son budget général ou le renommer.</p>
@@ -422,7 +422,7 @@ function reglages(){
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}).</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 7.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
@@ -450,6 +450,8 @@ function sheet(html, still){
   const l = $('#layer'); l.innerHTML = `<div class="scrim" id="scrim"><div class="sheet"${still?' style="animation:none"':''} role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
   $('#scrim').addEventListener('click', e => { if (e.target.id==='scrim') closeSheet(); });
   if (!still) { const f = l.querySelector('input'); if (f) setTimeout(()=>f.focus(),60); }
+  const red = i => i.classList.toggle('neg', numIn(i.value) < 0);
+  l.querySelectorAll('[data-neg]').forEach(b => { const i = document.getElementById(b.dataset.neg); red(i); i.addEventListener('input', () => red(i)); });
   l.querySelectorAll('[data-neg]').forEach(b => b.onclick = () => { const i = document.getElementById(b.dataset.neg), t = i.value.trim(); i.value = t.startsWith('-') ? t.slice(1) : '-' + t; i.dispatchEvent(new Event('input')); i.focus(); });
 }
 const closeSheet = () => $('#layer').innerHTML = '';
