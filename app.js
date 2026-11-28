@@ -41,7 +41,7 @@ const mens = p => (+p.montant||0) / (FREQ[p.frequence]||1);
 
 /* ---------- État ---------- */
 const F = { user:null, nom:null, params:null, foyerOk:null, months:{}, drafts:{}, mvts:[], journal:[], online:navigator.onLine };
-let cur = nowKey(), view = 'bilan', step = 0, budgetMode = 'compte', budgetQ = '';
+let cur = nowKey(), view = 'bilan', step = 0, budgetMode = 'compte', budgetQ = '', budgetVue = 'general';
 const P = () => F.params || { comptes:[], typesPrelevement:[], types:['Besoin','Envie','Épargne'], parties:['Besoins du mois','Charges fixes','Budgets anticipés'], sources:[], frequences:Object.keys(FREQ), groupes:['Foyer','Maison','Appartement'], enveloppes:[], objectifs:{besoins:.5,envies:.3,epargne:.2,chargesFixes:.45} };
 const typeName = i => P().types[i] ?? '';
 const monthData = k => F.drafts[k]?.data || F.months[k];
@@ -103,10 +103,10 @@ const allocOf = m => { const a = {}; if (m) envLines(calcData(m)).forEach(l=>a[l
 const isPending = k => !!monthData(k) && (!!F.drafts[k] || !F.months[k]?.applique);
 function budgets(){
   const B = {}, lineBid = {}, keys = Object.keys(F.months).sort(), applied = keys.filter(k=>F.months[k].applique), lastApplied = applied[applied.length-1] || '';
-  const get = bid => B[bid] || (B[bid] = { bid, nom:'', compte:'Sans compte', type:0, sec:'', lastK:'', alloc:0, allocCur:0, pending:0, entrees:0, depenses:0, ajust:0, depCur:0, mv:[], line:null, recent:false });
+  const get = bid => B[bid] || (B[bid] = { bid, nom:'', compte:'Sans compte', type:0, sec:'', lastK:'', alloc:0, allocCur:0, pending:0, entrees:0, depenses:0, ajust:0, depCur:0, aVirer:0, mv:[], hist:{}, line:null, recent:false });
   const meta = (b, l, k) => { if (k >= b.lastK) { b.lastK = k; b.nom = l.nom; b.compte = l.compte; b.type = l.type; b.sec = l.sec; } };
   for (const k of keys) { const m = F.months[k];
-    envLines(calcData(m)).forEach(l => { lineBid[l.id] = l.bid; if (!m.applique) return; const b = get(l.bid); b.alloc += l.v; if (k===cur) b.allocCur += l.v; if (k===lastApplied) b.recent = true; meta(b, l, k); }); }
+    envLines(calcData(m)).forEach(l => { lineBid[l.id] = l.bid; if (!m.applique) return; const b = get(l.bid); b.alloc += l.v; b.hist[k] = (b.hist[k]||0) + l.v; if (k===cur) b.allocCur += l.v; if (k===lastApplied) b.recent = true; meta(b, l, k); }); }
   const cm = monthData(cur);
   if (cm) { const now = allocOf(cm), before = F.months[cur]?.applique ? allocOf(F.months[cur]) : {}, pend = isPending(cur);
     envLines(calcData(cm)).forEach(l => { lineBid[l.id] = lineBid[l.id] || l.bid; const b = get(l.bid); b.line = b.line || l; b.recent = true; meta(b, l, cur); });
@@ -115,7 +115,8 @@ function budgets(){
     // Les anciens mouvements (sans enveloppe) ne comptent que pour les mois mis à jour.
     const bid = x.bid || (F.months[x.mois]?.applique ? lineBid[x.ligneId] : null), b = bid && B[bid]; if (!b) continue;
     b.mv.push(x); const s = x.sens==='Entrée' ? x.montant : -x.montant;
-    if (x.ajustement) b.ajust += s; else if (s > 0) b.entrees += s; else { b.depenses -= s; if (x.mois===cur) b.depCur -= s; }
+    if (x.ajustement) b.ajust += s; else if (s > 0) b.entrees += s;
+    else { if (x.mois===cur) b.depCur -= s; if (x.statut==='aFaire') b.aVirer -= s; else b.depenses -= s; } // une dépense payée par Jimmy ou Jennifer ne sort du budget qu'une fois le virement fait
   }
   Object.values(B).forEach(b => { b.solde = b.alloc + b.entrees - b.depenses + b.ajust; b.mv.sort((a,c)=>c.le-a.le); });
   return B;
@@ -178,6 +179,8 @@ function render(){
   const v = $('#view');
   if (F.foyerOk === false) { v.innerHTML = importScreen(); bindImport(); return; }
   if (F.foyerOk === null) { v.innerHTML = '<div class="card empty"><p class="muted">Chargement du budget…</p></div>'; return; }
+  const nv = virAFaire().length, vb = $('#virBadge'); if (vb) { vb.hidden = !nv; vb.textContent = nv; }
+  if (view === 'virements') { v.innerHTML = virements(); bindView(); return; }
   if (view !== 'reglages' && view !== 'comptes' && !monthData(cur)) { v.innerHTML = emptyMonthView(); bindEmpty(); return; }
   v.innerHTML = (view!=='reglages' && view!=='conseils' ? draftBanner() : '') +
     (view==='bilan' ? bilan() : view==='mois' ? mois() : view==='comptes' ? budget() : view==='conseils' ? conseils() : reglages());
@@ -319,18 +322,23 @@ function mois(){
 }
 
 /* ---------- Budget : les enveloppes et leur solde (par compte, nom, type) ---------- */
-const bItem = (b, sub) => `<button class="item" data-bud="${esc(b.bid)}"><span class="tag t-${b.type}"></span><div class="sp"><div class="t">${esc(b.nom)}</div><div class="m">${esc(sub)}${Math.abs(b.pending)>0.005?` · <span style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} à la mise à jour</span>`:''}</div></div><div class="a num" style="${b.solde<-0.005?'color:var(--bad)':''}">${eur(b.solde,2)}<small>${b.allocCur>0.005?'+'+eur(b.allocCur,0)+' ce mois':''}${b.depCur>0.005?(b.allocCur>0.005?' · ':'')+'−'+eur(b.depCur,0)+' dépensés':''}</small></div></button>`;
+const bVal = b => budgetVue==='mois' ? b.allocCur : b.solde;
+const bItem = (b, sub) => { const resteM = b.allocCur - b.depCur;
+  const small = budgetVue==='mois' ? (b.depCur>0.005 ? `dépensé ${eur(b.depCur,0)} · <span style="color:${resteM<-0.005?'var(--bad)':'var(--ok)'}">reste ${eur(resteM,0)}</span>` : 'alloué ce mois')
+    : [b.allocCur>0.005?'+'+eur(b.allocCur,0)+' ce mois':'', b.aVirer>0.005?`<span style="color:var(--warn)">${eur(b.aVirer,0)} à virer</span>`:''].filter(Boolean).join(' · ');
+  return `<button class="item" data-bud="${esc(b.bid)}"><span class="tag t-${b.type}"></span><div class="sp"><div class="t">${esc(b.nom)}</div><div class="m">${esc(sub)}${Math.abs(b.pending)>0.005?` · <span style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} à la mise à jour</span>`:''}</div></div><div class="a num" style="${bVal(b)<-0.005?'color:var(--bad)':''}">${eur(bVal(b),2)}<small>${small}</small></div></button>`; };
 function visibleBudgets(){
   const all = Object.values(budgets()).filter(b => b.recent || Math.abs(b.solde) > 0.005);
   return { vis: all.filter(b=>isBudgetCompte(b.compte)), cachés: all.filter(b=>!isBudgetCompte(b.compte)) };
 }
 function budget(){
-  const { vis, cachés } = visibleBudgets(), tot = vis.reduce((a,b)=>a+b.solde,0);
+  const { vis, cachés } = visibleBudgets(), tot = vis.reduce((a,b)=>a+bVal(b),0), aVirer = vis.reduce((a,b)=>a+b.aVirer,0);
+  const vueSeg = `<div class="seg" role="group" aria-label="Vue" style="margin-top:12px;background:rgba(255,255,255,.15)">${[['general','Budget général'],['mois','Alloué en '+MCOURT[+cur.split('-')[1]-1]]].map(([k,n])=>`<button type="button" data-bv="${k}" aria-pressed="${budgetVue===k}">${n}</button>`).join('')}</div>`;
   const ajoute = vis.reduce((a,b)=>a+b.allocCur,0), dep = vis.reduce((a,b)=>a+b.depCur,0);
   const seg = `<div class="seg" role="group" aria-label="Regrouper">${[['compte','Par compte'],['nom','Par nom'],['type','Par type']].map(([k,n])=>`<button type="button" data-bm="${k}" aria-pressed="${budgetMode===k}">${n}</button>`).join('')}</div>`;
   const groups = (keyFn, subFn, order, labelFn = k=>k) => { const g = {}; vis.forEach(b=>{ const k = keyFn(b); (g[k] = g[k]||[]).push(b); });
     const keys = order ? order.filter(k=>g[k]) : Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr'));
-    return keys.map((k,i)=>{ const L = g[k].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')), t = L.reduce((x,b)=>x+b.solde,0);
+    return keys.map((k,i)=>{ const L = g[k].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')), t = L.reduce((x,b)=>x+bVal(b),0);
       return `<details class="card grp" ${i===0||keys.length<4?'open':''}><summary><div class="sp"><div class="t" style="font-weight:700">${esc(labelFn(k))}</div><div class="m">${L.length} budget${L.length>1?'s':''}</div></div><b class="total num" style="font-size:18px">${eur(t,2)}</b></summary><div class="list">${L.map(b=>bItem(b, subFn(b))).join('')}</div></details>`; }).join(''); };
   let body;
   if (!vis.length) body = `<section class="card empty"><h2>Aucun budget pour l'instant</h2><p class="muted small">Les budgets viennent de Mon mois : Épargne & enveloppes, ${esc(P().parties[2])} et Répartition du reste. Configurez le mois, puis « ${majLabel(cur)} ».</p></section>`;
@@ -338,9 +346,10 @@ function budget(){
   else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
   else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
     body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card hero"><h3>Mes budgets</h3><div class="big num">${eur(tot,2)}</div>
-    <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur)}${dep>0.005?' · '+eur(dep)+' dépensés':''}</div></section>
-  <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée d'argent, corriger son montant ou le renommer.</p>
+  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):'Budget général (cumul de tous les mois)'}</h3><div class="big num">${eur(tot,2)}</div>
+    <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
+    ${vueSeg}${vis.length?'<button class="btn ghost" id="initBud" style="margin-top:10px;width:100%;background:rgba(255,255,255,.92)">Saisir les montants actuels de mes comptes</button>':''}</section>
+  <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée, modifier son budget général ou le renommer.</p>
   ${seg}${body}
   ${cachés.length?`<div class="note">${cachés.length} budget${cachés.length>1?'s sont':' est'} sur un compte qui n'est pas marqué « compte budget » (${esc([...new Set(cachés.map(b=>b.compte))].join(', '))}). Changez-le dans Réglages > Comptes bancaires.</div>`:''}
   ${!Array.isArray(P().comptesBudget)?`<div class="note">Tous les comptes sont affichés. Choisissez vos comptes budget dans Réglages > Comptes bancaires.</div>`:''}</div>`;
@@ -426,6 +435,10 @@ function bindView(){
   v.querySelectorAll('[data-newl]').forEach(b=>b.onclick=()=>renameList(b.dataset.newl,-1));
   v.querySelectorAll('[data-bm]').forEach(b=>b.onclick=()=>{budgetMode=b.dataset.bm;render();});
   v.querySelectorAll('[data-bud]').forEach(b=>b.onclick=()=>openBudget(b.dataset.bud));
+  v.querySelectorAll('[data-bv]').forEach(b=>b.onclick=()=>{budgetVue=b.dataset.bv;render();});
+  v.querySelectorAll('[data-vir]').forEach(b=>b.onclick=()=>setVirement(b.dataset.vir, true));
+  v.querySelectorAll('[data-virundo]').forEach(b=>b.onclick=()=>{ if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent='Remettre ?'; return; } setVirement(b.dataset.virundo, false); });
+  const ib = $('#initBud'); if (ib) ib.onclick = openInit;
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
   const bq = $('#bq'); if (bq) bq.oninput = () => { budgetQ = bq.value; render(); const n = $('#bq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   const nb = $('#notifBtn'); if (nb) nb.onclick = enableNotifications;
@@ -519,11 +532,11 @@ function openSend(){
 
 const budOf = bid => budgets()[bid];
 async function addMvt(b, nom, sens, mt, extra = {}){
-  const x = { id:rid('mvt'), mois:cur, bid:b.bid, ligneId: b.line?.id || b.bid, onglet: b.line?.onglet || 'Budget', ligneNom:b.nom, nom, sens, montant:mt, par:F.nom, uid:F.user.uid, le:Date.now(), resteApres: +(b.solde + (sens==='Dépense' ? -mt : mt)).toFixed(2), ...extra };
+  const x = { id:rid('mvt'), mois:cur, bid:b.bid, ligneId: b.line?.id || b.bid, onglet: b.line?.onglet || 'Budget', ligneNom:b.nom, nom, sens, montant:mt, par:F.nom, uid:F.user.uid, le:Date.now(), resteApres: +(b.solde + (extra.statut==='aFaire' ? 0 : sens==='Dépense' ? -mt : mt)).toFixed(2), ...extra };
   F.mvts.push(x); render();
   await setDoc(ref('mouvements', x.id), x);
   await journal({ action: extra.ajustement ? 'Correction' : 'Mouvement', onglet:'Mouvements', ligneId:x.id, champ:sens, nouveau:eur(mt,2),
-    texte: extra.ajustement ? 'a corrigé le budget « ' + b.nom + ' » à ' + eur(x.resteApres,2) : (sens==='Dépense'?'a ajouté une dépense « ':'a ajouté une entrée « ') + nom + ' » de ' + eur(mt,2) + ' sur ' + b.nom });
+    texte: extra.ajustement ? 'a corrigé le budget « ' + b.nom + ' » à ' + eur(x.resteApres,2) : (sens==='Dépense'?'a ajouté une dépense « ':'a ajouté une entrée « ') + nom + ' » de ' + eur(mt,2) + ' sur ' + b.nom + (extra.statut==='aFaire' ? ', payée par ' + extra.payePar : '') });
   script('mouvement', { mvt:x }); pushSoldes();
   return x;
 }
@@ -533,19 +546,21 @@ function openBudget(bid, again){
   let sens = 'Dépense';
   sheet(`<div class="row" style="align-items:flex-start"><div class="sp"><h2>${esc(b.nom)}</h2><div class="muted small">${esc(b.compte)} · ${esc(b.sec)}</div></div><span class="tag t-${b.type}" style="width:10px;height:36px"></span></div>
   <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:14px 0 8px">
-    <div><h3>Solde</h3><div class="num" style="font-weight:700;font-size:19px;color:${b.solde<-0.005?'var(--bad)':'var(--ok)'}">${eur(b.solde,2)}</div></div>
+    <div><h3>Budget général</h3><div class="num" style="font-weight:700;font-size:19px;color:${b.solde<-0.005?'var(--bad)':'var(--ok)'}">${eur(b.solde,2)}</div></div>
     <div><h3>Ajouté en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.allocCur,2)}</div>${Math.abs(b.pending)>0.005?`<div class="small num" style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} en attente</div>`:''}</div>
     <div><h3>Dépensé en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.depCur,2)}</div></div></div>
   ${b.allocCur>0.005?`<div class="pctmeter"><i style="width:${Math.min(used,1)*100}%;background:${used>1?'var(--bad)':used>.85?'var(--warn)':'var(--ok)'}"></i></div><p class="small muted" style="margin:0 0 14px">${pct(used)} de l'ajout du mois dépensé.</p>`:'<div style="height:10px"></div>'}
   <form id="mvf" class="card" style="box-shadow:none;background:var(--bg)">
     <div class="seg" id="mvsens" style="margin-bottom:12px"><button type="button" data-s="Dépense" aria-pressed="true">− Dépense</button><button type="button" data-s="Entrée" aria-pressed="false">+ Entrée d'argent</button></div>
     <div class="two"><div class="field"><label for="mv-nom">Nom</label><input id="mv-nom" placeholder="Ex. Carrefour" autocomplete="off"></div><div class="field"><label for="mv-mt">Montant (€)</label><input id="mv-mt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00"></div></div>
+    <div class="field" id="mv-payw"><label for="mv-pay">Qui a payé ?</label><select id="mv-pay"><option value="">Choisir…</option><option value="Jimmy">Jimmy : à lui rembourser par virement</option><option value="Jennifer">Jennifer : à lui rembourser par virement</option><option value="Compte">Payé directement depuis ${esc(b.compte)}</option></select></div>
     <button class="btn" style="width:100%" id="mvok">Ajouter la dépense</button></form>
-  <div class="row" style="margin:12px 0 0;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="fixSolde">Corriger le montant</button><button class="btn ghost" id="renBud">Renommer</button>${b.line?'<button class="btn ghost" id="planEdit">Montant du mois</button>':''}</div>
+  ${Object.keys(b.hist).length?`<details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">Ajouts par mois (${Object.keys(b.hist).length})</summary><div class="list">${Object.entries(b.hist).sort((x,y)=>y[0].localeCompare(x[0])).map(([k,v])=>`<div class="item" style="cursor:default;padding:6px 0"><div class="sp small">${mLabel(k)}</div><b class="num small">+${eur(v,2)}</b></div>`).join('')}${Math.abs(b.ajust)>0.005?`<div class="item" style="cursor:default;padding:6px 0"><div class="sp small">Corrections</div><b class="num small">${b.ajust>0?'+':'−'}${eur(Math.abs(b.ajust),2)}</b></div>`:''}</div></details>`:''}
+  <div class="row" style="margin:12px 0 0;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="fixSolde">Modifier le budget général</button><button class="btn ghost" id="renBud">Renommer</button>${b.line?'<button class="btn ghost" id="planEdit">Montant du mois</button>':''}</div>
   <h3 style="margin:16px 0 2px">Mouvements</h3>
-  <div class="list">${b.mv.length ? b.mv.slice(0,40).map(x=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(x.par)}">${esc((x.par||'?')[0])}</span><div class="sp"><div class="t">${esc(x.nom)}</div><div class="m">${new Date(x.le).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})} · ${esc(x.par)}</div></div><div class="a num" style="color:${x.sens==='Dépense'?'var(--ink)':'var(--ok)'}">${x.sens==='Dépense'?'−':'+'}${eur(x.montant,2)}</div><button class="btn ghost" style="padding:6px 10px" data-mvdel="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`).join('') : '<p class="muted small">Aucun mouvement pour l\'instant.</p>'}</div>
+  <div class="list">${b.mv.length ? b.mv.slice(0,40).map(x=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(x.par)}">${esc((x.par||'?')[0])}</span><div class="sp"><div class="t">${esc(x.nom)}</div><div class="m">${new Date(x.le).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})} · ${esc(x.par)}${x.payePar&&x.payePar!=='Compte'?' · payé par '+esc(x.payePar)+(x.statut==='aFaire'?' · <span style="color:var(--warn)">virement à faire</span>':' · remboursé'):''}</div></div><div class="a num" style="color:${x.sens==='Dépense'?'var(--ink)':'var(--ok)'}">${x.sens==='Dépense'?'−':'+'}${eur(x.montant,2)}</div><button class="btn ghost" style="padding:6px 10px" data-mvdel="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`).join('') : '<p class="muted small">Aucun mouvement pour l\'instant.</p>'}</div>
   <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn ghost" id="cancel">Fermer</button></div>`, again);
-  document.querySelectorAll('#mvsens button').forEach(x=>x.onclick=()=>{ sens=x.dataset.s; document.querySelectorAll('#mvsens button').forEach(y=>y.setAttribute('aria-pressed',y===x)); $('#mvok').textContent = sens==='Dépense'?'Ajouter la dépense':'Ajouter l\'entrée d\'argent'; });
+  document.querySelectorAll('#mvsens button').forEach(x=>x.onclick=()=>{ sens=x.dataset.s; document.querySelectorAll('#mvsens button').forEach(y=>y.setAttribute('aria-pressed',y===x)); $('#mvok').textContent = sens==='Dépense'?'Ajouter la dépense':'Ajouter l\'entrée d\'argent'; $('#mv-payw').hidden = sens!=='Dépense'; });
   $('#cancel').onclick = closeSheet;
   const pe = $('#planEdit'); if (pe) pe.onclick = () => { step = b.line.step; view = 'mois'; render(); openEditor(b.line.kind, b.line.id); };
   $('#fixSolde').onclick = () => openFixSolde(bid);
@@ -553,7 +568,10 @@ function openBudget(bid, again){
   $('#mvf').onsubmit = async e => { e.preventDefault(); const nom = $('#mv-nom').value.trim(), mt = Math.round(Math.abs(+$('#mv-mt').value||0)*100)/100;
     if (!nom) { $('#mv-nom').style.borderColor='var(--bad)'; $('#mv-nom').focus(); return; }
     if (!mt) { $('#mv-mt').style.borderColor='var(--bad)'; $('#mv-mt').focus(); return; }
-    const p = addMvt(b, nom, sens, mt); openBudget(bid, true); await p; };
+    const pay = $('#mv-pay').value; if (sens==='Dépense' && !pay) { $('#mv-pay').style.borderColor='var(--bad)'; $('#mv-pay').focus(); toast('Indiquez qui a payé.'); return; }
+    const extra = sens==='Dépense' ? (pay==='Compte' ? { payePar:'Compte' } : { payePar:pay, statut:'aFaire' }) : {};
+    const p = addMvt(b, nom, sens, mt, extra); openBudget(bid, true); await p;
+    if (extra.statut) toast('Ajouté aux virements à faire : ' + eur(mt,2) + ' à ' + pay + '.'); };
   document.querySelectorAll('[data-mvdel]').forEach(x=>x.onclick=async ()=>{ if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent='Suppr. ?'; x.style.color='var(--bad)'; return; }
     const m = F.mvts.find(y=>y.id===x.dataset.mvdel); F.mvts = F.mvts.filter(y=>y!==m); render(); openBudget(bid, true);
     await deleteDoc(ref('mouvements', m.id));
@@ -563,7 +581,7 @@ function openBudget(bid, again){
 // Corriger le montant d'un budget (démarrage, rattrapage) : enregistre l'écart comme une correction.
 function openFixSolde(bid){
   const b = budOf(bid);
-  sheet(`<h2 style="margin-bottom:6px">Corriger « ${esc(b.nom)} »</h2><p class="muted small" style="margin:0 0 14px">Indiquez le montant réel disponible aujourd'hui. L'écart avec ${eur(b.solde,2)} est enregistré comme une correction, visible dans l'historique et le fichier Excel.</p>
+  sheet(`<h2 style="margin-bottom:6px">Budget général « ${esc(b.nom)} »</h2><p class="muted small" style="margin:0 0 14px">Indiquez le montant réel disponible aujourd'hui sur le compte pour ce budget. L'écart avec ${eur(b.solde,2)} est enregistré comme une correction, visible dans l'historique et le fichier Excel.</p>
   <form id="fx"><div class="field"><label for="fx-v">Montant officiel (€)</label><input id="fx-v" type="number" inputmode="decimal" step="0.01" value="${+b.solde.toFixed(2)}"></div><p class="small muted" id="fx-d" style="margin:-4px 0 12px"></p>
   <div class="row"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
   const live = () => { const d = (+$('#fx-v').value||0) - b.solde; $('#fx-d').textContent = Math.abs(d)<0.005 ? 'Pas de changement.' : 'Correction de ' + (d>0?'+':'−') + eur(Math.abs(d),2) + '.'; };
@@ -572,6 +590,58 @@ function openFixSolde(bid){
     if (Math.abs(d) < 0.005) return openBudget(bid);
     const p = addMvt(b, 'Correction du montant', d>0?'Entrée':'Dépense', Math.abs(d), { ajustement:true }); openBudget(bid); await p; toast('« ' + b.nom + ' » est maintenant à ' + eur(v,2) + '.'); };
 }
+// Saisir d'un coup les montants actuels de tous les budgets (démarrage) : une correction par budget modifié.
+function openInit(){
+  const { vis } = visibleBudgets(), g = {};
+  vis.forEach(b => (g[b.compte] = g[b.compte] || []).push(b));
+  sheet(`<h2 style="margin-bottom:6px">Montants actuels</h2><p class="muted small" style="margin:0 0 12px">Recopiez ce qu'il y a réellement sur vos comptes pour chaque budget. Seuls les montants changés sont enregistrés, comme des corrections visibles dans l'historique.</p>
+  <form id="ini">${Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr')).map(c=>`<h3 style="margin:14px 0 6px">${esc(c)}</h3>${g[c].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(b=>`<div class="row" style="gap:10px;margin-bottom:8px"><label class="sp small" for="ini-${esc(b.bid)}">${esc(b.nom)}</label><input id="ini-${esc(b.bid)}" data-ini="${esc(b.bid)}" type="number" inputmode="decimal" step="0.01" value="${+b.solde.toFixed(2)}" style="width:120px;text-align:right"></div>`).join('')}`).join('')}
+  <p class="small muted" id="ini-n" style="margin:10px 0"></p>
+  <div class="row" style="position:sticky;bottom:0;background:var(--surface);padding:8px 0"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
+  const B = budgets(), diff = () => [...document.querySelectorAll('[data-ini]')].map(i=>({ b:B[i.dataset.ini], d: Math.round(((+i.value||0) - B[i.dataset.ini].solde)*100)/100 })).filter(x=>Math.abs(x.d)>=0.01);
+  const live = () => { const n = diff().length; $('#ini-n').textContent = n ? n + ' budget' + (n>1?'s':'') + ' modifié' + (n>1?'s':'') + '.' : 'Aucun changement.'; };
+  document.querySelectorAll('[data-ini]').forEach(i=>i.oninput = live); live();
+  $('#cancel').onclick = closeSheet;
+  $('#ini').onsubmit = async e => { e.preventDefault(); const L = diff(); closeSheet(); if (!L.length) return;
+    const wb = writeBatch(db), now = Date.now(), out = [];
+    L.forEach(({b, d}) => { const x = { id:rid('mvt'), mois:cur, bid:b.bid, ligneId: b.line?.id || b.bid, onglet: b.line?.onglet || 'Budget', ligneNom:b.nom, nom:'Correction du montant', sens: d>0?'Entrée':'Dépense', montant:Math.abs(d), par:F.nom, uid:F.user.uid, le:now, resteApres:+(b.solde+d).toFixed(2), ajustement:true };
+      wb.set(ref('mouvements', x.id), x); F.mvts.push(x); out.push(x); });
+    wb.set(doc(col('journal')), { le:now, par:F.nom, uid:F.user.uid, mois:cur, action:'Correction', onglet:'Budgets', ligneId:'', champ:'Solde', ancien:'', nouveau:String(L.length), texte:'a saisi les montants actuels de ' + L.length + ' budget' + (L.length>1?'s':'') });
+    await wb.commit(); render(); toast(L.length + ' budget' + (L.length>1?'s':'') + ' mis à jour.');
+    script('corrections', { mvts:out }); pushSoldes(); };
+}
+
+/* ---------- Virements à faire depuis l'appli de la banque ---------- */
+const virs = () => F.mvts.filter(x => x.sens==='Dépense' && x.payePar && x.payePar!=='Compte');
+const virAFaire = () => virs().filter(x=>x.statut==='aFaire');
+function virements(){
+  const B = budgets(), pend = virAFaire().sort((a,b)=>a.le-b.le), done = virs().filter(x=>x.statut==='fait').sort((a,b)=>(b.valideLe||0)-(a.valideLe||0)).slice(0,30);
+  const tot = {}; pend.forEach(x => tot[x.payePar] = (tot[x.payePar]||0) + x.montant);
+  const bud = x => B[x.bid] || { nom:x.ligneNom, compte:'' };
+  const item = x => { const b = bud(x), d = new Date(x.le), f = x.statut==='fait';
+    return `<div class="item vir ${f?'fait':''}" style="cursor:default"><div class="sp"><div class="t">Transférer <b class="num">${eur(x.montant,2)}</b> du budget <b>${esc(b.nom)}</b>${b.compte?' ('+esc(b.compte)+')':''} à <b>${esc(x.payePar)}</b></div>
+      <div class="m">${esc(x.nom)} · saisi par ${esc(x.par)} le ${d.toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}${f?' · fait par '+esc(x.valideePar||'')+' le '+new Date(x.valideLe).toLocaleDateString('fr-FR',{day:'numeric',month:'short'}):''}</div></div>
+      ${f?`<button class="btn ghost" style="padding:6px 10px" data-virundo="${x.id}" aria-label="Remettre à faire">↺</button>`:`<button class="btn" style="padding:8px 14px" data-vir="${x.id}">Fait ✓</button>`}</div>`; };
+  return `<div class="stack"><section class="card hero"><h3>Virements à faire</h3><div class="big num">${eur(pend.reduce((a,x)=>a+x.montant,0),2)}</div>
+    <div class="small" style="opacity:.9">${pend.length ? Object.entries(tot).map(([n,v])=>eur(v,2)+' à '+esc(n)).join(' · ') : 'Tout est à jour.'}</div></section>
+  <p class="muted small" style="margin:0 4px">Faites le virement dans l'appli de la banque, puis touchez « Fait ✓ » : la ligne se barre et le budget est débité. Une dépense payée par Jimmy ou Jennifer arrive ici automatiquement.</p>
+  <section class="card"><h2 style="margin-bottom:4px">À faire (${pend.length})</h2>${pend.length?`<div class="list">${pend.map(item).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Aucun virement en attente.</p>'}</section>
+  ${done.length?`<section class="card"><h2 style="margin-bottom:4px">Faits</h2><div class="list">${done.map(item).join('')}</div></section>`:''}</div>`;
+}
+// Valider (ou annuler) un virement : le mouvement est réécrit avec son nouvel état.
+async function setVirement(id, fait){
+  const x = F.mvts.find(y=>y.id===id); if (!x) return;
+  const n = { ...x, id:rid('mvt'), uid:F.user.uid, statut: fait ? 'fait' : 'aFaire', valideePar: fait ? F.nom : '', valideLe: fait ? Date.now() : 0, origine: x.origine || x.id };
+  F.mvts = F.mvts.filter(y=>y!==x).concat(n); render();
+  const b = budgets()[n.bid], wb = writeBatch(db);
+  wb.delete(ref('mouvements', x.id)); wb.set(ref('mouvements', n.id), n);
+  wb.set(doc(col('journal')), { le:Date.now(), par:F.nom, uid:F.user.uid, mois:x.mois, action: fait ? 'Virement fait' : 'Virement à refaire', onglet:'Mouvements', ligneId:n.id, champ:'Virement', ancien:'', nouveau:eur(x.montant,2),
+    texte: fait ? 'a fait le virement de ' + eur(x.montant,2) + ' du budget ' + (b?.nom||x.ligneNom) + ' à ' + x.payePar : 'a remis à faire le virement de ' + eur(x.montant,2) + ' à ' + x.payePar });
+  try { await wb.commit(); } catch(e) { toast('Impossible : ' + e.message); return; }
+  if (fait) toast('Virement noté. ' + (b?.nom||'Le budget') + ' : ' + eur(b?.solde||0,2) + '.');
+  script('virementFait', { ancienId:x.id, mvt:n, budget:b?.nom||x.ligneNom, fait }); pushSoldes();
+}
+
 // Renommer un budget : toutes les lignes de tous les mois, le brouillon et le fichier Excel.
 function openRenameBudget(bid){
   const b = budOf(bid), old = b.nom;

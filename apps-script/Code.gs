@@ -44,6 +44,8 @@ function doPost(e) {
         case 'ajoutListe': out = ajoutListe_(who, req); break;
         case 'renommageBudget': out = renommageBudget_(who, req); break;
         case 'soldes': out = soldes_(who, req.soldes || []); break;
+        case 'corrections': out = corrections_(who, req.mvts || []); break;
+        case 'virementFait': out = virementFait_(who, req); break;
         case 'enregistrerTelephone': out = enregistrerTelephone_(who, req.token); break;
         default: throw new Error('Action inconnue : ' + req.action);
       }
@@ -169,12 +171,38 @@ function envoi_(who, req) {
 }
 
 /* ---------- Mouvements réels ---------- */
+// Colonnes J (Payé par) et K (Virement) de l'onglet Mouvements.
+function enteteVirement_(s) { if (!s.getRange(1, 10).getValue()) s.getRange(1, 10, 1, 2).setValues([['Payé par', 'Virement']]); }
+function etatVirement_(x) { return x.statut === 'aFaire' ? 'À faire' : x.statut === 'fait' ? 'Fait le ' + Utilities.formatDate(new Date(x.valideLe || Date.now()), 'Europe/Paris', 'dd/MM/yyyy') + ' par ' + (x.valideePar || '') : ''; }
+function ligneMvt_(x, nom) { return [x.id, moisDate_(x.mois), x.ligneId, x.ajustement ? 'Correction' : x.onglet, x.nom, x.sens === 'Entrée' ? 'Entrée' : 'Dépense', Math.abs(+x.montant), nom, new Date(x.le || Date.now()), x.payePar === 'Compte' ? (x.payePar ? 'Compte du budget' : '') : (x.payePar || ''), etatVirement_(x)]; }
 function mouvement_(who, x) {
-  var s = onglet_('Mouvements');
-  ajouter_(s, [[x.id, moisDate_(x.mois), x.ligneId, x.onglet, x.nom, x.sens === 'Entrée' ? 'Entrée' : 'Dépense', Math.abs(+x.montant), who.nom, new Date(x.le || Date.now())]]);
-  journal_([[new Date(), who.nom, 'Mouvement', 'Mouvements', x.id, x.sens, '', String(x.montant)]]);
+  var s = onglet_('Mouvements'); enteteVirement_(s);
+  ajouter_(s, [ligneMvt_(x, who.nom)]);
+  journal_([[new Date(), who.nom, x.ajustement ? 'Correction' : 'Mouvement', 'Mouvements', x.id, x.sens, '', String(x.montant)]]);
   var signe = x.sens === 'Entrée' ? '+' : '−';
-  notifier_(who, who.nom + ' · ' + (x.ligneNom || 'Budget'), x.nom + ' ' + signe + eur_(x.montant) + (typeof x.resteApres === 'number' ? ' (reste ' + eur_(x.resteApres) + ')' : ''));
+  var fin = x.statut === 'aFaire' ? ' · à virer à ' + x.payePar : (typeof x.resteApres === 'number' ? ' (reste ' + eur_(x.resteApres) + ')' : '');
+  notifier_(who, who.nom + ' · ' + (x.ligneNom || 'Budget'), x.nom + ' ' + signe + eur_(x.montant) + fin);
+  return { ok: true };
+}
+function corrections_(who, L) {
+  if (!L.length) return { ok: true };
+  var s = onglet_('Mouvements'); enteteVirement_(s);
+  ajouter_(s, L.map(function (x) { return ligneMvt_(x, who.nom); }));
+  journal_([[new Date(), who.nom, 'Correction', 'Budgets', '', 'Solde', '', String(L.length)]]);
+  notifier_(who, 'Budgets', who.nom + ' a saisi les montants actuels de ' + L.length + ' budget' + (L.length > 1 ? 's' : '') + '.');
+  return { ok: true };
+}
+// Virement fait (ou remis à faire) : la ligne du mouvement change d'identifiant et d'état.
+function virementFait_(who, req) {
+  var s = onglet_('Mouvements'), last = s.getLastRow(), x = req.mvt; enteteVirement_(s);
+  var trouve = false;
+  if (last >= 2) {
+    var ids = s.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === req.ancienId) { s.getRange(i + 2, 1).setValue(x.id); s.getRange(i + 2, 11).setValue(etatVirement_(x)); trouve = true; }
+  }
+  if (!trouve) ajouter_(s, [ligneMvt_(x, x.par || who.nom)]);
+  journal_([[new Date(), who.nom, req.fait ? 'Virement fait' : 'Virement à refaire', 'Mouvements', x.id, 'Virement', '', String(x.montant)]]);
+  if (req.fait) notifier_(who, 'Virement fait', who.nom + ' a viré ' + eur_(x.montant) + ' du budget ' + (req.budget || '') + ' à ' + x.payePar + '.');
   return { ok: true };
 }
 function mouvementSuppr_(who, req) {
