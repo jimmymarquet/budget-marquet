@@ -37,6 +37,8 @@ const shiftKey = (k, d) => { let [y,m] = k.split('-').map(Number); m += d; while
 const rid = p => p + '-' + crypto.randomUUID().replace(/-/g,'').slice(0,10);
 const clone = o => JSON.parse(JSON.stringify(o));
 const nowKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); };
+// Montant tapé à la main : accepte la virgule, les espaces et le signe moins.
+const numIn = t => { const v = parseFloat(String(t||'').replace(/[\s\u202f€]/g,'').replace('−','-').replace(',','.')); return isNaN(v) ? 0 : v; };
 const mens = p => (+p.montant||0) / (FREQ[p.frequence]||1);
 
 /* ---------- État ---------- */
@@ -448,6 +450,7 @@ function sheet(html, still){
   const l = $('#layer'); l.innerHTML = `<div class="scrim" id="scrim"><div class="sheet"${still?' style="animation:none"':''} role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
   $('#scrim').addEventListener('click', e => { if (e.target.id==='scrim') closeSheet(); });
   if (!still) { const f = l.querySelector('input'); if (f) setTimeout(()=>f.focus(),60); }
+  l.querySelectorAll('[data-neg]').forEach(b => b.onclick = () => { const i = document.getElementById(b.dataset.neg), t = i.value.trim(); i.value = t.startsWith('-') ? t.slice(1) : '-' + t; i.dispatchEvent(new Event('input')); i.focus(); });
 }
 const closeSheet = () => $('#layer').innerHTML = '';
 const opts = (arr, sel, empty) => (empty?`<option value="" ${!sel?'selected':''}>${empty}</option>`:'') + arr.map(v=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(v)}</option>`).join('');
@@ -582,11 +585,11 @@ function openBudget(bid, again){
 function openFixSolde(bid){
   const b = budOf(bid);
   sheet(`<h2 style="margin-bottom:6px">Budget général « ${esc(b.nom)} »</h2><p class="muted small" style="margin:0 0 14px">Indiquez le montant réel disponible aujourd'hui sur le compte pour ce budget. L'écart avec ${eur(b.solde,2)} est enregistré comme une correction, visible dans l'historique et le fichier Excel.</p>
-  <form id="fx"><div class="field"><label for="fx-v">Montant officiel (€)</label><input id="fx-v" type="number" inputmode="decimal" step="0.01" value="${+b.solde.toFixed(2)}"></div><p class="small muted" id="fx-d" style="margin:-4px 0 12px"></p>
+  <form id="fx"><div class="field"><label for="fx-v">Montant officiel (€)</label><div class="row" style="gap:8px"><input id="fx-v" class="sp" type="text" inputmode="decimal" autocomplete="off" value="${b.solde.toFixed(2).replace('.',',')}"><button type="button" class="btn ghost" data-neg="fx-v" aria-label="Changer le signe (positif / négatif)" style="padding:8px 12px;font-size:16px">±</button></div></div><p class="small muted" style="margin:-6px 0 8px">Un budget peut être négatif : touchez ± pour changer le signe.</p><p class="small muted" id="fx-d" style="margin:-4px 0 12px"></p>
   <div class="row"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
-  const live = () => { const d = (+$('#fx-v').value||0) - b.solde; $('#fx-d').textContent = Math.abs(d)<0.005 ? 'Pas de changement.' : 'Correction de ' + (d>0?'+':'−') + eur(Math.abs(d),2) + '.'; };
+  const live = () => { const d = numIn($('#fx-v').value) - b.solde; $('#fx-d').textContent = Math.abs(d)<0.005 ? 'Pas de changement.' : 'Correction de ' + (d>0?'+':'−') + eur(Math.abs(d),2) + '.'; };
   $('#fx-v').oninput = live; live(); $('#cancel').onclick = () => openBudget(bid);
-  $('#fx').onsubmit = async e => { e.preventDefault(); const v = Math.round((+$('#fx-v').value||0)*100)/100, d = Math.round((v - b.solde)*100)/100;
+  $('#fx').onsubmit = async e => { e.preventDefault(); const v = Math.round(numIn($('#fx-v').value)*100)/100, d = Math.round((v - b.solde)*100)/100;
     if (Math.abs(d) < 0.005) return openBudget(bid);
     const p = addMvt(b, 'Correction du montant', d>0?'Entrée':'Dépense', Math.abs(d), { ajustement:true }); openBudget(bid); await p; toast('« ' + b.nom + ' » est maintenant à ' + eur(v,2) + '.'); };
 }
@@ -594,11 +597,11 @@ function openFixSolde(bid){
 function openInit(){
   const { vis } = visibleBudgets(), g = {};
   vis.forEach(b => (g[b.compte] = g[b.compte] || []).push(b));
-  sheet(`<h2 style="margin-bottom:6px">Montants actuels</h2><p class="muted small" style="margin:0 0 12px">Recopiez ce qu'il y a réellement sur vos comptes pour chaque budget. Seuls les montants changés sont enregistrés, comme des corrections visibles dans l'historique.</p>
-  <form id="ini">${Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr')).map(c=>`<h3 style="margin:14px 0 6px">${esc(c)}</h3>${g[c].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(b=>`<div class="row" style="gap:10px;margin-bottom:8px"><label class="sp small" for="ini-${esc(b.bid)}">${esc(b.nom)}</label><input id="ini-${esc(b.bid)}" data-ini="${esc(b.bid)}" type="number" inputmode="decimal" step="0.01" value="${+b.solde.toFixed(2)}" style="width:120px;text-align:right"></div>`).join('')}`).join('')}
+  sheet(`<h2 style="margin-bottom:6px">Montants actuels</h2><p class="muted small" style="margin:0 0 12px">Recopiez ce qu'il y a réellement sur vos comptes pour chaque budget. Pour un montant négatif, touchez ±. Seuls les montants changés sont enregistrés, comme des corrections visibles dans l'historique.</p>
+  <form id="ini">${Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr')).map(c=>`<h3 style="margin:14px 0 6px">${esc(c)}</h3>${g[c].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(b=>`<div class="row" style="gap:10px;margin-bottom:8px"><label class="sp small" for="ini-${esc(b.bid)}">${esc(b.nom)}</label><input id="ini-${esc(b.bid)}" data-ini="${esc(b.bid)}" type="text" inputmode="decimal" autocomplete="off" value="${b.solde.toFixed(2).replace('.',',')}" style="width:110px;text-align:right"><button type="button" class="btn ghost" data-neg="ini-${esc(b.bid)}" aria-label="Changer le signe (positif / négatif)" style="padding:8px 12px;font-size:16px">±</button></div>`).join('')}`).join('')}
   <p class="small muted" id="ini-n" style="margin:10px 0"></p>
   <div class="row" style="position:sticky;bottom:0;background:var(--surface);padding:8px 0"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
-  const B = budgets(), diff = () => [...document.querySelectorAll('[data-ini]')].map(i=>({ b:B[i.dataset.ini], d: Math.round(((+i.value||0) - B[i.dataset.ini].solde)*100)/100 })).filter(x=>Math.abs(x.d)>=0.01);
+  const B = budgets(), diff = () => [...document.querySelectorAll('[data-ini]')].map(i=>({ b:B[i.dataset.ini], d: Math.round((numIn(i.value) - B[i.dataset.ini].solde)*100)/100 })).filter(x=>Math.abs(x.d)>=0.01);
   const live = () => { const n = diff().length; $('#ini-n').textContent = n ? n + ' budget' + (n>1?'s':'') + ' modifié' + (n>1?'s':'') + '.' : 'Aucun changement.'; };
   document.querySelectorAll('[data-ini]').forEach(i=>i.oninput = live); live();
   $('#cancel').onclick = closeSheet;
