@@ -58,8 +58,9 @@ async function script(action, payload = {}){
 }
 
 /* ---------- Calculs (identiques au fichier Excel) ---------- */
-function calc(k){
-  const m = monthData(k); if (!m) return null;
+const calc = k => calcData(monthData(k));
+function calcData(m){
+  if (!m) return null;
   const R = m.revenus.reduce((a,r)=>a+(+r.montant||0),0);
   const envAmt = e => (+e.montant||0) + (+e.pct||0)*R;
   const E = m.epargne.reduce((a,e)=>a+envAmt(e),0);
@@ -83,8 +84,42 @@ function allLines(c){
   c.m.repartition.forEach(r=>out.push({kind:'rep', onglet:'Répartition', step:5, id:r.id, nom:r.poste, compte:r.compte||'Sans compte', type:r.type, sec:'Répartition du reste', v:c.repAmt(r)}));
   return out;
 }
-const mvtsOf = id => F.mvts.filter(x=>x.ligneId===id && x.mois===cur).sort((a,b)=>a.le-b.le);
-const spentOf = id => mvtsOf(id).reduce((a,x)=>a + (x.sens==='Dépense' ? x.montant : -x.montant), 0);
+
+/* ---------- Budgets (enveloppes) : solde cumulé ----------
+   Une enveloppe = une ligne d'Épargne & enveloppes, de la 3e rubrique (budgets anticipés) ou de la Répartition.
+   Les besoins du mois et les charges fixes ne sont pas des enveloppes.
+   Solde = montants ajoutés par chaque mois « mis à jour » + entrées − dépenses + corrections. */
+const slug = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const bidOf = (x, nom) => x.bid || ('b-' + slug(nom));
+const isBudgetCompte = c => !Array.isArray(P().comptesBudget) || P().comptesBudget.includes(c);
+function envLines(c){
+  const out = [], parts = P().parties;
+  c.m.epargne.forEach(e=>out.push({kind:'env', onglet:'Épargne', step:1, id:e.id, bid:bidOf(e,e.enveloppe), nom:e.enveloppe, compte:e.compte||'Sans compte', type:e.type, sec:'Épargne & enveloppes', v:c.envAmt(e)}));
+  c.m.prelevements.filter(p=>p.partie===2).forEach(p=>out.push({kind:'prel', onglet:'Prélèvements', step:4, id:p.id, bid:bidOf(p,p.nom), nom:p.nom, compte:p.compte||'Sans compte', type:p.type, sec:parts[2], v:mens(p)}));
+  c.m.repartition.forEach(r=>out.push({kind:'rep', onglet:'Répartition', step:5, id:r.id, bid:bidOf(r,r.poste), nom:r.poste, compte:r.compte||'Sans compte', type:r.type, sec:'Répartition du reste', v:c.repAmt(r)}));
+  return out;
+}
+const allocOf = m => { const a = {}; if (m) envLines(calcData(m)).forEach(l=>a[l.bid]=(a[l.bid]||0)+l.v); return a; };
+const isPending = k => !!monthData(k) && (!!F.drafts[k] || !F.months[k]?.applique);
+function budgets(){
+  const B = {}, lineBid = {}, keys = Object.keys(F.months).sort(), applied = keys.filter(k=>F.months[k].applique), lastApplied = applied[applied.length-1] || '';
+  const get = bid => B[bid] || (B[bid] = { bid, nom:'', compte:'Sans compte', type:0, sec:'', lastK:'', alloc:0, allocCur:0, pending:0, entrees:0, depenses:0, ajust:0, depCur:0, mv:[], line:null, recent:false });
+  const meta = (b, l, k) => { if (k >= b.lastK) { b.lastK = k; b.nom = l.nom; b.compte = l.compte; b.type = l.type; b.sec = l.sec; } };
+  for (const k of keys) { const m = F.months[k];
+    envLines(calcData(m)).forEach(l => { lineBid[l.id] = l.bid; if (!m.applique) return; const b = get(l.bid); b.alloc += l.v; if (k===cur) b.allocCur += l.v; if (k===lastApplied) b.recent = true; meta(b, l, k); }); }
+  const cm = monthData(cur);
+  if (cm) { const now = allocOf(cm), before = F.months[cur]?.applique ? allocOf(F.months[cur]) : {}, pend = isPending(cur);
+    envLines(calcData(cm)).forEach(l => { lineBid[l.id] = lineBid[l.id] || l.bid; const b = get(l.bid); b.line = b.line || l; b.recent = true; meta(b, l, cur); });
+    if (pend) for (const bid of new Set([...Object.keys(now), ...Object.keys(before)])) if (B[bid]) B[bid].pending = (now[bid]||0) - (before[bid]||0); }
+  for (const x of F.mvts) {
+    // Les anciens mouvements (sans enveloppe) ne comptent que pour les mois mis à jour.
+    const bid = x.bid || (F.months[x.mois]?.applique ? lineBid[x.ligneId] : null), b = bid && B[bid]; if (!b) continue;
+    b.mv.push(x); const s = x.sens==='Entrée' ? x.montant : -x.montant;
+    if (x.ajustement) b.ajust += s; else if (s > 0) b.entrees += s; else { b.depenses -= s; if (x.mois===cur) b.depCur -= s; }
+  }
+  Object.values(B).forEach(b => { b.solde = b.alloc + b.entrees - b.depenses + b.ajust; b.mv.sort((a,c)=>c.le-a.le); });
+  return B;
+}
 
 /* ---------- Brouillon et envoi ---------- */
 function ensureDraft(){
@@ -98,21 +133,33 @@ async function draftChange(change){
   try { await setDoc(ref('brouillons', F.user.uid + '_' + cur), d); } catch(e) { toast('Brouillon non sauvegardé : ' + e.message); }
 }
 async function discardDraft(){ const k = cur; delete F.drafts[k]; render(); await deleteDoc(ref('brouillons', F.user.uid + '_' + k)).catch(()=>{}); }
+// « Mettre à jour le budget » : le mois configuré devient officiel et ses enveloppes sont ajoutées aux budgets.
 async function sendDraft(){
-  const k = cur, d = F.drafts[k], old = F.months[k];
+  const k = cur, draft = F.drafts[k], old = F.months[k];
+  const d = draft || { data: clone(old), changes: [] };
+  const premier = !old?.applique;
   const envoi = { version:(old?.envoi?.version||0)+1, par:F.nom, le:Date.now(), nbModifs:d.changes.length, commentaire:'' };
-  const data = { ...d.data, envoi };
+  const data = { ...d.data, envoi, applique:true };
   const b = writeBatch(db);
   b.set(ref('mois', k), data);
-  b.delete(ref('brouillons', F.user.uid + '_' + k));
+  if (draft) b.delete(ref('brouillons', F.user.uid + '_' + k));
   d.changes.slice(0,450).forEach(ch => b.set(doc(col('journal')), { ...ch, mois:k }));
-  b.set(doc(col('journal')), { le:Date.now(), par:F.nom, uid:F.user.uid, mois:k, action:'Envoi', onglet:'', ligneId:'', champ:'Version', ancien:String(envoi.version-1), nouveau:String(envoi.version), texte:'a envoyé le budget de ' + mLabel(k) + ' (' + d.changes.length + ' modification' + (d.changes.length>1?'s':'') + ')' });
+  b.set(doc(col('journal')), { le:Date.now(), par:F.nom, uid:F.user.uid, mois:k, action:'Envoi', onglet:'', ligneId:'', champ:'Version', ancien:String(envoi.version-1), nouveau:String(envoi.version), texte:(premier?'a lancé la budgétisation de ':'a mis à jour le budget de ') + mLabel(k) + (d.changes.length ? ' (' + d.changes.length + ' modification' + (d.changes.length>1?'s':'') + ')' : '') });
   await b.commit();
   delete F.drafts[k]; F.months[k] = data; render();
-  toast('Budget envoyé. ' + other() + ' va recevoir une notification.');
+  toast('Budgets mis à jour. ' + other() + ' va recevoir une notification.');
   const r = await script('envoi', { mois:k, data, changes:d.changes });
-  if (r && r.ok === false && !r.skipped) toast('Envoyé, mais le fichier Excel n\'a pas pu être mis à jour : ' + (r.error||'erreur'));
+  if (r && r.ok === false && !r.skipped) toast('Budgets mis à jour, mais le fichier Excel n\'a pas pu l\'être : ' + (r.error||'erreur'));
+  pushSoldes();
 }
+// Recopie les soldes des budgets dans l'onglet « Budgets » du fichier Excel.
+let soldesT;
+function pushSoldes(){ clearTimeout(soldesT); soldesT = setTimeout(() => {
+  const L = Object.values(budgets()).filter(b=>b.recent || Math.abs(b.solde)>0.005).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'))
+    .map(b=>({ nom:b.nom, compte:b.compte, rubrique:b.sec, type:typeName(b.type), budgetCompte:isBudgetCompte(b.compte), ajoute:+b.alloc.toFixed(2), entrees:+b.entrees.toFixed(2), depenses:+b.depenses.toFixed(2), corrections:+b.ajust.toFixed(2), solde:+b.solde.toFixed(2) }));
+  script('soldes', { soldes:L });
+}, 1500); }
+const majLabel = k => F.months[k]?.applique ? 'Mettre à jour le budget' : 'Commencer la budgétisation';
 
 /* ---------- Journal immédiat (mouvements, listes) ---------- */
 async function journal(entry){ await setDoc(doc(col('journal')), { le:Date.now(), par:F.nom, uid:F.user.uid, mois:cur, onglet:'', ligneId:'', champ:'', ancien:'', nouveau:'', ...entry }); }
@@ -131,7 +178,7 @@ function render(){
   const v = $('#view');
   if (F.foyerOk === false) { v.innerHTML = importScreen(); bindImport(); return; }
   if (F.foyerOk === null) { v.innerHTML = '<div class="card empty"><p class="muted">Chargement du budget…</p></div>'; return; }
-  if (view !== 'reglages' && !monthData(cur)) { v.innerHTML = emptyMonthView(); bindEmpty(); return; }
+  if (view !== 'reglages' && view !== 'comptes' && !monthData(cur)) { v.innerHTML = emptyMonthView(); bindEmpty(); return; }
   v.innerHTML = (view!=='reglages' && view!=='conseils' ? draftBanner() : '') +
     (view==='bilan' ? bilan() : view==='mois' ? mois() : view==='comptes' ? budget() : view==='conseils' ? conseils() : reglages());
   bindView();
@@ -139,10 +186,12 @@ function render(){
 }
 
 function draftBanner(){
-  const d = F.drafts[cur];
-  if (!d) { const v = F.months[cur]?.envoi; return v && view==='mois' ? `<div class="note" style="margin-bottom:12px">Budget envoyé par <b>${esc(v.par)}</b> le ${new Date(v.le).toLocaleDateString('fr-FR',{day:'numeric',month:'long'})} à ${new Date(v.le).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})} (version ${v.version}). Toute modification repasse en brouillon.</div>` : ''; }
+  const d = F.drafts[cur], m = F.months[cur];
+  if (!d) {
+    if (m && !m.applique && (view==='mois' || view==='comptes')) return `<div class="draft"><div class="sp"><b>${mLabel(cur)} pas encore budgétisé</b><div class="small" style="opacity:.8">Vérifiez Mon mois, puis lancez : les montants s'ajoutent aux budgets.</div></div><button class="btn" data-send>Commencer</button></div>`;
+    const v = m?.envoi; return v && view==='mois' ? `<div class="note" style="margin-bottom:12px">Budget mis à jour par <b>${esc(v.par)}</b> le ${new Date(v.le).toLocaleDateString('fr-FR',{day:'numeric',month:'long'})} à ${new Date(v.le).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})} (version ${v.version}). Toute modification repasse en brouillon jusqu'à la prochaine mise à jour.</div>` : ''; }
   const n = d.changes.length;
-  return `<div class="draft"><div class="sp"><b>Brouillon</b> · ${n} modification${n>1?'s':''} non envoyée${n>1?'s':''}<div class="small" style="opacity:.8">${other()} ne les voit pas encore.</div></div><button class="btn" data-send>Envoyer</button></div>`;
+  return `<div class="draft"><div class="sp"><b>Configuration en cours</b> · ${n} modification${n>1?'s':''}<div class="small" style="opacity:.8">Les budgets et ${other()} ne les voient pas encore.</div></div><button class="btn" data-send>Mettre à jour</button></div>`;
 }
 
 function importScreen(){
@@ -254,42 +303,47 @@ const head = (t, v, hint) => `<div class="sechead"><div class="sp"><h2>${esc(t)}
 function mois(){
   const c = calc(cur), st = STEPS(), cs = st[step]; let body = '';
   if (cs.id === 'rev') body = head('Revenus du mois', c.R, 'Salaires, loyer perçu, CAF…') + `<div class="list">${c.m.revenus.map(r=>`<button class="item" data-edit="rev" data-id="${r.id}"><div class="sp"><div class="t">${esc(r.source)}</div><div class="m">${esc(r.groupe||'')}${r.compte?' · crédité sur '+esc(r.compte):''}</div></div><div class="a num">${eur(r.montant,2)}<small>${pct(r.montant/(c.R||1),1)}</small></div></button>`).join('')}</div><button class="add" data-add="rev">+ Ajouter un revenu</button>`;
-  else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+' des revenus':''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
+  else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus. Chaque ligne est un budget : son montant s\'ajoute à l\'onglet Budget à la mise à jour.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+' des revenus':''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
   else if (cs.id === 'rep') { const over = c.pctTot > 1.0005;
-    body = head(cs.n, c.RP, `Ce qui reste après tout le reste (${eur(c.reste,2)}), partagé en pourcentages. Maximum 100 %.`) +
+    body = head(cs.n, c.RP, `Ce qui reste après tout le reste (${eur(c.reste,2)}), partagé en pourcentages. Maximum 100 %. Chaque part est un budget de l'onglet Budget.`) +
       `<div class="pctmeter"><i style="width:${Math.min(c.pctTot,1)*100}%;background:${over?'var(--bad)':Math.abs(c.pctTot-1)<.0005?'var(--ok)':'var(--warn)'}"></i></div>
        <div class="row small"><b class="num" style="${over?'color:var(--bad)':''}">${pct(c.pctTot,1)} réparti</b><span class="sp"></span><span class="muted num">${over?'Retirez '+pct(c.pctTot-1,1)+' pour revenir à 100 %':'Reste '+pct(1-c.pctTot,1)+' à attribuer'}</span></div>
       <div class="list" style="margin-top:6px">${c.m.repartition.map(r=>`<button class="item" data-edit="rep" data-id="${r.id}"><span class="tag t-${r.type}"></span><div class="sp"><div class="t">${esc(r.poste)}</div><div class="m">${esc(r.compte)} · ${pct(r.pct,1)}</div></div><div class="a num">${eur(c.repAmt(r),2)}</div></button>`).join('')}</div><button class="add" data-add="rep">+ Ajouter une part</button>`; }
   else { const L = c.m.prelevements.filter(p=>p.partie===cs.id);
-    const hint = ['Courses, essence, abonnements perso… ce qui part chaque mois.','Prêts, assurances, énergie, téléphone…','Dépenses annuelles lissées : taxe foncière, entretien, Noël…'][cs.id];
+    const hint = ['Courses, essence, abonnements perso… ce qui part chaque mois. Pas un budget : sert à calculer le reste.','Prêts, assurances, énergie, téléphone… Pas un budget : sert à calculer le reste.','Dépenses annuelles lissées : taxe foncière, entretien, Noël… Chaque ligne est un budget : le montant mensuel s\'ajoute à l\'onglet Budget.'][cs.id];
     body = head(cs.n, c.sec[cs.id], hint) + `<div class="list">${L.map(l=>`<button class="item" data-edit="prel" data-id="${l.id}"><span class="tag t-${l.type}"></span><div class="sp"><div class="t">${esc(l.nom)}</div><div class="m">${esc(l.compte)} · ${esc(l.typePrel)}</div></div><div class="a num">${eur(mens(l),2)}<small>${l.frequence!=='Mensuel'?eur(l.montant)+' / '+esc(l.frequence.toLowerCase()):'par mois'}</small></div></button>`).join('')}</div><button class="add" data-add="prel">+ Ajouter un prélèvement</button>`; }
   return `<nav class="steps" aria-label="Étapes">${st.map((x,i)=>`<button class="step" data-step="${i}" aria-current="${i===step?'step':'false'}"><b>${i+1}</b>${esc(x.n)}</button>`).join('')}</nav>
   <section class="card">${body}</section>
-  <div class="navsteps"><button class="btn ghost" data-go="-1" ${step===0?'disabled':''}>Précédent</button><span class="sp"></span>${step===st.length-1 ? (F.drafts[cur]?'<button class="btn" data-send>Envoyer le budget</button>':'<button class="btn" disabled>Budget à jour</button>') : '<button class="btn" data-go="1">Étape suivante</button>'}</div>
+  <div class="navsteps"><button class="btn ghost" data-go="-1" ${step===0?'disabled':''}>Précédent</button><span class="sp"></span>${step===st.length-1 ? (isPending(cur)?`<button class="btn" data-send>${majLabel(cur)}</button>`:'<button class="btn" disabled>Budgets à jour ✓</button>') : '<button class="btn" data-go="1">Étape suivante</button>'}</div>
   <div class="restebar"><div class="sp"><div class="small" style="opacity:.75">Reste après dépenses et épargne</div><div class="total num" style="${c.reste<0?'color:var(--bad)':''}">${eur(c.reste,2)}</div></div><div class="small num" style="text-align:right;opacity:.85">${pct(c.reste/(c.R||1),1)}<br>des revenus</div></div>`;
 }
 
-/* ---------- Budget (par compte, nom, type) ---------- */
-const bItem = (l, sub) => { const sp = spentOf(l.id), has = mvtsOf(l.id).length; return `<button class="item" data-bdetail="${l.id}"><span class="tag t-${l.type}"></span><div class="sp"><div class="t">${esc(l.nom)}</div><div class="m">${esc(sub)}</div></div><div class="a num">${eur(l.v,2)}${has?`<small style="color:${l.v-sp<0?'var(--bad)':'var(--ok)'}">reste ${eur(l.v-sp,2)}</small>`:''}</div></button>`; };
+/* ---------- Budget : les enveloppes et leur solde (par compte, nom, type) ---------- */
+const bItem = (b, sub) => `<button class="item" data-bud="${esc(b.bid)}"><span class="tag t-${b.type}"></span><div class="sp"><div class="t">${esc(b.nom)}</div><div class="m">${esc(sub)}${Math.abs(b.pending)>0.005?` · <span style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} à la mise à jour</span>`:''}</div></div><div class="a num" style="${b.solde<-0.005?'color:var(--bad)':''}">${eur(b.solde,2)}<small>${b.allocCur>0.005?'+'+eur(b.allocCur,0)+' ce mois':''}${b.depCur>0.005?(b.allocCur>0.005?' · ':'')+'−'+eur(b.depCur,0)+' dépensés':''}</small></div></button>`;
+function visibleBudgets(){
+  const all = Object.values(budgets()).filter(b => b.recent || Math.abs(b.solde) > 0.005);
+  return { vis: all.filter(b=>isBudgetCompte(b.compte)), cachés: all.filter(b=>!isBudgetCompte(b.compte)) };
+}
 function budget(){
-  const c = calc(cur), all = allLines(c), R = c.R || 1, tot = all.reduce((a,l)=>a+l.v,0);
-  const ms = F.mvts.filter(x=>x.mois===cur), sp = ms.reduce((a,x)=>a+(x.sens==='Dépense'?x.montant:-x.montant),0);
+  const { vis, cachés } = visibleBudgets(), tot = vis.reduce((a,b)=>a+b.solde,0);
+  const ajoute = vis.reduce((a,b)=>a+b.allocCur,0), dep = vis.reduce((a,b)=>a+b.depCur,0);
   const seg = `<div class="seg" role="group" aria-label="Regrouper">${[['compte','Par compte'],['nom','Par nom'],['type','Par type']].map(([k,n])=>`<button type="button" data-bm="${k}" aria-pressed="${budgetMode===k}">${n}</button>`).join('')}</div>`;
-  const groups = (keyFn, subFn, order, labelFn = k=>k) => { const g = {}; all.forEach(l=>{ const k = keyFn(l); (g[k] = g[k]||[]).push(l); });
-    const keys = order ? order.filter(k=>g[k]) : Object.keys(g).sort((a,b)=>g[b].reduce((x,l)=>x+l.v,0)-g[a].reduce((x,l)=>x+l.v,0));
-    return keys.map((k,i)=>{ const L = g[k].filter(l=>l.v>0.005 || budgetMode!=='compte').sort((a,b)=>b.v-a.v), t = g[k].reduce((x,l)=>x+l.v,0);
-      const vir = budgetMode==='compte' && c.credits[k] ? `<div class="m">dont ${eur(c.credits[k],2)} déjà crédités : virement ${eur(t-c.credits[k],2)}</div>` : '';
-      return `<details class="card grp" ${i===0?'open':''}><summary><div class="sp"><div class="t" style="font-weight:700">${esc(labelFn(k))}</div><div class="m">${L.length} ligne${L.length>1?'s':''} · ${pct(t/R,1)} des revenus</div>${vir}</div><b class="total num" style="font-size:18px">${eur(t,2)}</b></summary><div class="list">${L.map(l=>bItem(l, subFn(l))).join('')}</div></details>`; }).join(''); };
+  const groups = (keyFn, subFn, order, labelFn = k=>k) => { const g = {}; vis.forEach(b=>{ const k = keyFn(b); (g[k] = g[k]||[]).push(b); });
+    const keys = order ? order.filter(k=>g[k]) : Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr'));
+    return keys.map((k,i)=>{ const L = g[k].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')), t = L.reduce((x,b)=>x+b.solde,0);
+      return `<details class="card grp" ${i===0||keys.length<4?'open':''}><summary><div class="sp"><div class="t" style="font-weight:700">${esc(labelFn(k))}</div><div class="m">${L.length} budget${L.length>1?'s':''}</div></div><b class="total num" style="font-size:18px">${eur(t,2)}</b></summary><div class="list">${L.map(b=>bItem(b, subFn(b))).join('')}</div></details>`; }).join(''); };
   let body;
-  if (budgetMode==='compte') body = `<p class="muted small" style="margin:0 4px">Le total de chaque compte est le virement à faire en début de mois. Touchez un compte pour voir le détail.</p>` + groups(l=>l.compte, l=>l.sec + (l.prelev?' · '+l.prelev:''));
-  else if (budgetMode==='type') body = groups(l=>String(l.type), l=>l.compte + ' · ' + l.sec, ['0','1','2'], k=>typeName(+k));
-  else { const q = budgetQ.toLowerCase(), L = all.filter(l=>!q || (l.nom+' '+l.compte+' '+l.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
-    body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(l=>bItem(l, l.compte+' · '+l.sec)).join('') || '<p class="muted small">Aucune ligne ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card"><div class="sechead"><div class="sp"><h2>Budget de ${mLabel(cur)}</h2></div><div class="total num">${eur(tot,2)}</div></div>
-  <p class="muted small" style="margin:0 0 12px">${all.length} lignes. Touchez une ligne pour ajouter une dépense ou une entrée d'argent.</p>
-  ${ms.length?`<div class="row small" style="margin:-4px 0 6px"><span class="sp">Dépensé ce mois (${ms.length} mouvement${ms.length>1?'s':''})</span><b class="num">${eur(sp,2)} sur ${eur(tot,0)}</b></div><div class="pctmeter" style="margin:0 0 12px"><i style="width:${Math.min(sp/(tot||1),1)*100}%;background:var(--accent)"></i></div>`:''}
-  ${seg}</section>${body}
-  ${c.nonReparti>0.5?`<div class="note">${eur(c.nonReparti,2)} ne sont attribués à aucun compte : la répartition du reste n'atteint pas 100 %.</div>`:''}</div>`;
+  if (!vis.length) body = `<section class="card empty"><h2>Aucun budget pour l'instant</h2><p class="muted small">Les budgets viennent de Mon mois : Épargne & enveloppes, ${esc(P().parties[2])} et Répartition du reste. Configurez le mois, puis « ${majLabel(cur)} ».</p></section>`;
+  else if (budgetMode==='compte') body = groups(b=>b.compte, b=>b.sec);
+  else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
+  else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
+    body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
+  return `<div class="stack"><section class="card hero"><h3>Mes budgets</h3><div class="big num">${eur(tot,2)}</div>
+    <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur)}${dep>0.005?' · '+eur(dep)+' dépensés':''}</div></section>
+  <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée d'argent, corriger son montant ou le renommer.</p>
+  ${seg}${body}
+  ${cachés.length?`<div class="note">${cachés.length} budget${cachés.length>1?'s sont':' est'} sur un compte qui n'est pas marqué « compte budget » (${esc([...new Set(cachés.map(b=>b.compte))].join(', '))}). Changez-le dans Réglages > Comptes bancaires.</div>`:''}
+  ${!Array.isArray(P().comptesBudget)?`<div class="note">Tous les comptes sont affichés. Choisissez vos comptes budget dans Réglages > Comptes bancaires.</div>`:''}</div>`;
 }
 
 /* ---------- Conseils d'économies ---------- */
@@ -340,17 +394,17 @@ function conseils(){
 
 /* ---------- Réglages ---------- */
 const LISTES = {
-  comptes:{t:'Comptes bancaires', h:'Renommer un compte met à jour tous les mois.', champs:[['revenus','compte'],['epargne','compte'],['prelevements','compte'],['repartition','compte']]},
+  comptes:{t:'Comptes bancaires', h:'Touchez un compte pour le renommer ou choisir s\'il est un compte budget (●). Seuls les comptes budget apparaissent dans l\'onglet Budget.', champs:[['revenus','compte'],['epargne','compte'],['prelevements','compte'],['repartition','compte']]},
   typesPrelevement:{t:'Types de prélèvement', h:'Charges fixes, mensualisation, variables, provisions…', champs:[['prelevements','typePrel']]},
   sources:{t:'Sources de revenus', h:'Proposées quand vous ajoutez un revenu.', champs:[['revenus','source']]},
-  enveloppes:{t:'Enveloppes d\'épargne', h:'Proposées quand vous ajoutez une enveloppe.', champs:[['epargne','enveloppe']]},
+  enveloppes:{t:'Noms d\'enveloppes', h:'Proposés quand vous ajoutez une enveloppe. Pour renommer un budget existant, passez par l\'onglet Budget.', champs:[['epargne','enveloppe']]},
   groupes:{t:'Groupes', h:'Foyer, maison, appartement… Les 3 premiers ne changent pas de place.', champs:[['revenus','groupe'],['prelevements','groupe']], fixes:3},
   parties:{t:'Rubriques du parcours', h:'Renommez-les librement. Leur ordre reste fixe.', champs:[], fixes:3, renommerSeul:true},
   types:{t:'Types de dépense', h:'Besoin, envie, épargne : ils alimentent la règle 50/30/20.', champs:[], fixes:3, renommerSeul:true},
 };
 function reglages(){
   const p = P();
-  const list = key => { const L = LISTES[key]; return `<section class="card"><h2>${L.t}</h2><p class="muted small" style="margin:4px 0 10px">${L.h}</p><div class="chips">${(p[key]||[]).map((v,i)=>`<button class="pill" data-ren="${key}" data-i="${i}">${esc(v)}</button>`).join('')}${L.renommerSeul?'':`<button class="pill addp" data-newl="${key}">+ Ajouter</button>`}</div></section>`; };
+  const list = key => { const L = LISTES[key]; return `<section class="card"><h2>${L.t}</h2><p class="muted small" style="margin:4px 0 10px">${L.h}</p><div class="chips">${(p[key]||[]).map((v,i)=>`<button class="pill" data-ren="${key}" data-i="${i}" ${key==='comptes'&&isBudgetCompte(v)&&Array.isArray(p.comptesBudget)?'style="border-color:var(--accent);color:var(--accent);font-weight:600"':''}>${key==='comptes'&&Array.isArray(p.comptesBudget)&&isBudgetCompte(v)?'● ':''}${esc(v)}</button>`).join('')}${L.renommerSeul?'':`<button class="pill addp" data-newl="${key}">+ Ajouter</button>`}</div></section>`; };
   const notifState = !('Notification' in self) ? 'Ce navigateur ne gère pas les notifications.' : Notification.permission==='granted' ? 'Activées sur ce téléphone.' : Notification.permission==='denied' ? 'Bloquées : autorisez-les dans les réglages du téléphone (Chrome > Notifications).' : 'Pas encore activées sur ce téléphone.';
   return `<div class="stack">
   <section class="card"><h2>Notifications</h2><p class="muted small" style="margin:4px 0 10px">${notifState} Vous êtes prévenu quand ${other()} envoie le budget ou ajoute une dépense.</p>${'Notification' in self && Notification.permission!=='denied'?`<button class="btn" id="notifBtn">${Notification.permission==='granted'?'Réenregistrer ce téléphone':'Activer les notifications'}</button>`:''}</section>
@@ -371,7 +425,7 @@ function bindView(){
   v.querySelectorAll('[data-ren]').forEach(b=>b.onclick=()=>renameList(b.dataset.ren,+b.dataset.i));
   v.querySelectorAll('[data-newl]').forEach(b=>b.onclick=()=>renameList(b.dataset.newl,-1));
   v.querySelectorAll('[data-bm]').forEach(b=>b.onclick=()=>{budgetMode=b.dataset.bm;render();});
-  v.querySelectorAll('[data-bdetail]').forEach(b=>b.onclick=()=>openBudget(b.dataset.bdetail));
+  v.querySelectorAll('[data-bud]').forEach(b=>b.onclick=()=>openBudget(b.dataset.bud));
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
   const bq = $('#bq'); if (bq) bq.oninput = () => { budgetQ = bq.value; render(); const n = $('#bq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   const nb = $('#notifBtn'); if (nb) nb.onclick = enableNotifications;
@@ -429,6 +483,8 @@ function openEditor(kind, id){
     if (kind==='prel') { n.typePrel = $('#f-prelev').value; n.partie = +$('#f-partie').value; n.montant = +$('#f-montant').value||0; n.frequence = $('#f-freq').value; n.groupe = $('#f-groupe').value; }
     if (kind==='env') { n.montant = +$('#f-montant').value||0; n.pct = (+$('#f-pct').value||0)/100; }
     if (kind==='rep') n.pct = (+$('#f-pct').value||0)/100;
+    if (kind==='env' || kind==='rep' || (kind==='prel' && n.partie===2)) { // ligne-budget : garder le même budget même si le nom change
+      if (!n.bid) { if (it0) n.bid = bidOf(it0, nameOf(kind, it0)); else { const ex = Object.values(budgets()).find(b=>slug(b.nom)===slug(nom)); n.bid = ex ? ex.bid : 'b-' + slug(nom); } } }
     if (kind==='rep') { const others = calc(cur).m.repartition.filter(r=>r.id!==n.id).reduce((a,r)=>a+(+r.pct||0),0); if (others + n.pct > 1.0005) { $('#f-pct').style.borderColor='var(--bad)'; toast('La répartition dépasserait 100 %. Baissez ce pourcentage ou un autre.'); return; } }
     const before = it0 ? summary(kind,it0) : '', after = summary(kind,n);
     const a2 = ensureDraft()[TAB[kind]], i2 = a2.findIndex(x=>x.id===n.id); if (i2>=0) a2[i2] = n; else a2.push(n);
@@ -438,72 +494,127 @@ function openEditor(kind, id){
 }
 
 function openSend(){
-  const c = calc(cur), L = F.drafts[cur]?.changes || [], over = c.pctTot > 1.0005;
-  sheet(`<h2>Envoyer le budget de ${mLabel(cur)} ?</h2>
-  <p class="muted small" style="margin:6px 0 12px">Les budgets seront mis à jour sur les deux téléphones et ${other()} recevra une notification.</p>
+  const c = calc(cur), L = F.drafts[cur]?.changes || [], over = c.pctTot > 1.0005, premier = !F.months[cur]?.applique;
+  const now = allocOf(monthData(cur)), before = premier ? {} : allocOf(F.months[cur]), noms = {};
+  envLines(c).forEach(l=>noms[l.bid] = l.nom);
+  const delta = Object.keys({...now, ...before}).map(bid=>({ nom: noms[bid] || Object.values(budgets()).find(b=>b.bid===bid)?.nom || bid, v:(now[bid]||0)-(before[bid]||0) })).filter(x=>Math.abs(x.v)>0.005).sort((a,b)=>b.v-a.v);
+  const dTot = delta.reduce((a,x)=>a+x.v,0);
+  sheet(`<h2>${premier?'Commencer la budgétisation de':'Mettre à jour le budget de'} ${mLabel(cur)} ?</h2>
+  <p class="muted small" style="margin:6px 0 12px">Les montants ci-dessous ${dTot>=0?'s\'ajoutent':'s\'appliquent'} aux budgets, sur les deux téléphones et dans le fichier Excel. ${other()} recevra une notification.</p>
   <div class="kpis" style="margin-bottom:12px">
    <div class="card kpi" style="box-shadow:none"><h3>Revenus</h3><div class="v num" style="font-size:20px">${eur(c.R)}</div></div>
-   <div class="card kpi" style="box-shadow:none"><h3>Épargne</h3><div class="v num" style="font-size:20px">${eur(c.byType[2])}</div></div>
+   <div class="card kpi" style="box-shadow:none"><h3>Ajouté aux budgets</h3><div class="v num" style="font-size:20px">${dTot>=0?'+':''}${eur(dTot)}</div></div>
    <div class="card kpi" style="box-shadow:none"><h3>Reste</h3><div class="v num" style="font-size:20px;${c.reste<0?'color:var(--bad)':''}">${eur(c.reste)}</div></div>
    <div class="card kpi" style="box-shadow:none"><h3>Réparti</h3><div class="v num" style="font-size:20px;${over?'color:var(--bad)':''}">${pct(c.pctTot)}</div></div></div>
-  <h3 style="margin-bottom:4px">${L.length} modification${L.length>1?'s':''}</h3>
-  <div class="list" style="margin-bottom:12px">${L.slice(-8).reverse().map(l=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(l.par)}">${esc(l.par[0])}</span><div class="sp small"><b>${esc(l.par)}</b> ${esc(l.texte)}</div></div>`).join('')}${L.length>8?`<p class="muted small">et ${L.length-8} autre(s)</p>`:''}</div>
-  ${over?'<div class="note" style="color:var(--bad);margin-bottom:12px">La répartition du reste dépasse 100 %. Corrigez-la avant d\'envoyer.</div>':''}
+  ${delta.length?`<h3 style="margin-bottom:4px">Budgets crédités</h3><div class="list" style="margin-bottom:12px">${delta.slice(0,10).map(x=>`<div class="item" style="cursor:default;padding:8px 0"><div class="sp small">${esc(x.nom)}</div><b class="num small">${x.v>0?'+':''}${eur(x.v,2)}</b></div>`).join('')}${delta.length>10?`<p class="muted small">et ${delta.length-10} autre(s)</p>`:''}</div>`:'<p class="muted small" style="margin-bottom:12px">Aucun montant de budget ne change.</p>'}
+  ${L.length?`<h3 style="margin-bottom:4px">${L.length} modification${L.length>1?'s':''}</h3>
+  <div class="list" style="margin-bottom:12px">${L.slice(-6).reverse().map(l=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(l.par)}">${esc(l.par[0])}</span><div class="sp small"><b>${esc(l.par)}</b> ${esc(l.texte)}</div></div>`).join('')}${L.length>6?`<p class="muted small">et ${L.length-6} autre(s)</p>`:''}</div>`:''}
+  ${over?'<div class="note" style="color:var(--bad);margin-bottom:12px">La répartition du reste dépasse 100 %. Corrigez-la avant de continuer.</div>':''}
   ${c.reste<0?'<div class="note" style="margin-bottom:12px">Attention : les dépenses prévues dépassent les revenus de '+eur(-c.reste,2)+'.</div>':''}
-  <div class="row"><button class="btn danger" id="discard">Annuler mes modifications</button><span class="sp"></span><button class="btn ghost" id="cancel">Plus tard</button><button class="btn" id="confirmSend" ${over?'disabled':''}>Confirmer l'envoi</button></div>`);
+  <div class="row">${F.drafts[cur]?'<button class="btn danger" id="discard">Annuler mes modifications</button>':''}<span class="sp"></span><button class="btn ghost" id="cancel">Plus tard</button><button class="btn" id="confirmSend" ${over?'disabled':''}>Confirmer</button></div>`);
   $('#cancel').onclick = closeSheet;
-  const d = $('#discard'); d.onclick = async () => { if (!d.classList.contains('sure')) { d.classList.add('sure'); d.textContent='Confirmer l\'annulation'; return; } closeSheet(); await discardDraft(); toast('Modifications annulées. Le budget envoyé est inchangé.'); };
-  const cs = $('#confirmSend'); cs.onclick = async () => { cs.disabled = true; cs.textContent = 'Envoi…'; try { closeSheet(); await sendDraft(); } catch(e) { toast('Envoi impossible : ' + e.message); } };
+  const d = $('#discard'); if (d) d.onclick = async () => { if (!d.classList.contains('sure')) { d.classList.add('sure'); d.textContent='Confirmer l\'annulation'; return; } closeSheet(); await discardDraft(); toast('Modifications annulées. Les budgets sont inchangés.'); };
+  const cs = $('#confirmSend'); cs.onclick = async () => { cs.disabled = true; cs.textContent = 'Mise à jour…'; try { closeSheet(); await sendDraft(); } catch(e) { toast('Mise à jour impossible : ' + e.message); } };
 }
 
-function openBudget(id, again){
-  const c = calc(cur), l = allLines(c).find(x=>x.id===id); if (!l) return closeSheet();
-  const mv = mvtsOf(id), deb = mv.filter(x=>x.sens==='Dépense').reduce((a,x)=>a+x.montant,0), cre = mv.filter(x=>x.sens==='Entrée').reduce((a,x)=>a+x.montant,0);
-  const reste = l.v + cre - deb, dispo = l.v + cre, used = dispo>0 ? deb/dispo : (deb>0?1:0);
+const budOf = bid => budgets()[bid];
+async function addMvt(b, nom, sens, mt, extra = {}){
+  const x = { id:rid('mvt'), mois:cur, bid:b.bid, ligneId: b.line?.id || b.bid, onglet: b.line?.onglet || 'Budget', ligneNom:b.nom, nom, sens, montant:mt, par:F.nom, uid:F.user.uid, le:Date.now(), resteApres: +(b.solde + (sens==='Dépense' ? -mt : mt)).toFixed(2), ...extra };
+  F.mvts.push(x); render();
+  await setDoc(ref('mouvements', x.id), x);
+  await journal({ action: extra.ajustement ? 'Correction' : 'Mouvement', onglet:'Mouvements', ligneId:x.id, champ:sens, nouveau:eur(mt,2),
+    texte: extra.ajustement ? 'a corrigé le budget « ' + b.nom + ' » à ' + eur(x.resteApres,2) : (sens==='Dépense'?'a ajouté une dépense « ':'a ajouté une entrée « ') + nom + ' » de ' + eur(mt,2) + ' sur ' + b.nom });
+  script('mouvement', { mvt:x }); pushSoldes();
+  return x;
+}
+function openBudget(bid, again){
+  const b = budOf(bid); if (!b) return closeSheet();
+  const used = b.allocCur>0 ? b.depCur/b.allocCur : 0;
   let sens = 'Dépense';
-  sheet(`<div class="row" style="align-items:flex-start"><div class="sp"><h2>${esc(l.nom)}</h2><div class="muted small">${esc(l.compte)} · ${esc(l.sec)}</div></div><span class="tag t-${l.type}" style="width:10px;height:36px"></span></div>
+  sheet(`<div class="row" style="align-items:flex-start"><div class="sp"><h2>${esc(b.nom)}</h2><div class="muted small">${esc(b.compte)} · ${esc(b.sec)}</div></div><span class="tag t-${b.type}" style="width:10px;height:36px"></span></div>
   <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:14px 0 8px">
-    <div><h3>Prévu</h3><div class="num" style="font-weight:700;font-size:17px">${eur(l.v,2)}</div></div>
-    <div><h3>Dépensé</h3><div class="num" style="font-weight:700;font-size:17px">${eur(deb,2)}</div>${cre?`<div class="small muted num">+${eur(cre,2)} entrés</div>`:''}</div>
-    <div><h3>Reste</h3><div class="num" style="font-weight:700;font-size:17px;color:${reste<0?'var(--bad)':'var(--ok)'}">${eur(reste,2)}</div></div></div>
-  <div class="pctmeter"><i style="width:${Math.min(used,1)*100}%;background:${used>1?'var(--bad)':used>.85?'var(--warn)':'var(--ok)'}"></i></div>
-  <p class="small muted" style="margin:0 0 14px">${used>1?'Budget dépassé de '+eur(-reste,2)+'.':pct(used)+' du budget utilisé.'}</p>
+    <div><h3>Solde</h3><div class="num" style="font-weight:700;font-size:19px;color:${b.solde<-0.005?'var(--bad)':'var(--ok)'}">${eur(b.solde,2)}</div></div>
+    <div><h3>Ajouté en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.allocCur,2)}</div>${Math.abs(b.pending)>0.005?`<div class="small num" style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} en attente</div>`:''}</div>
+    <div><h3>Dépensé en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.depCur,2)}</div></div></div>
+  ${b.allocCur>0.005?`<div class="pctmeter"><i style="width:${Math.min(used,1)*100}%;background:${used>1?'var(--bad)':used>.85?'var(--warn)':'var(--ok)'}"></i></div><p class="small muted" style="margin:0 0 14px">${pct(used)} de l'ajout du mois dépensé.</p>`:'<div style="height:10px"></div>'}
   <form id="mvf" class="card" style="box-shadow:none;background:var(--bg)">
     <div class="seg" id="mvsens" style="margin-bottom:12px"><button type="button" data-s="Dépense" aria-pressed="true">− Dépense</button><button type="button" data-s="Entrée" aria-pressed="false">+ Entrée d'argent</button></div>
     <div class="two"><div class="field"><label for="mv-nom">Nom</label><input id="mv-nom" placeholder="Ex. Carrefour" autocomplete="off"></div><div class="field"><label for="mv-mt">Montant (€)</label><input id="mv-mt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00"></div></div>
     <button class="btn" style="width:100%" id="mvok">Ajouter la dépense</button></form>
-  <h3 style="margin:16px 0 2px">Mouvements du mois</h3>
-  <div class="list">${mv.length ? mv.slice().reverse().map(x=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(x.par)}">${esc(x.par[0])}</span><div class="sp"><div class="t">${esc(x.nom)}</div><div class="m">${new Date(x.le).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})} · ${esc(x.par)}</div></div><div class="a num" style="color:${x.sens==='Dépense'?'var(--ink)':'var(--ok)'}">${x.sens==='Dépense'?'−':'+'}${eur(x.montant,2)}</div><button class="btn ghost" style="padding:6px 10px" data-mvdel="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`).join('') : '<p class="muted small">Aucun mouvement pour l\'instant. Ajoutez une dépense dès qu\'elle passe sur le compte.</p>'}</div>
-  <div class="row" style="margin-top:12px"><button class="btn ghost" id="planEdit">Modifier le montant prévu</button><span class="sp"></span><button class="btn ghost" id="cancel">Fermer</button></div>`, again);
-  document.querySelectorAll('#mvsens button').forEach(b=>b.onclick=()=>{ sens=b.dataset.s; document.querySelectorAll('#mvsens button').forEach(x=>x.setAttribute('aria-pressed',x===b)); $('#mvok').textContent = sens==='Dépense'?'Ajouter la dépense':'Ajouter l\'entrée d\'argent'; });
+  <div class="row" style="margin:12px 0 0;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="fixSolde">Corriger le montant</button><button class="btn ghost" id="renBud">Renommer</button>${b.line?'<button class="btn ghost" id="planEdit">Montant du mois</button>':''}</div>
+  <h3 style="margin:16px 0 2px">Mouvements</h3>
+  <div class="list">${b.mv.length ? b.mv.slice(0,40).map(x=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(x.par)}">${esc((x.par||'?')[0])}</span><div class="sp"><div class="t">${esc(x.nom)}</div><div class="m">${new Date(x.le).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})} · ${esc(x.par)}</div></div><div class="a num" style="color:${x.sens==='Dépense'?'var(--ink)':'var(--ok)'}">${x.sens==='Dépense'?'−':'+'}${eur(x.montant,2)}</div><button class="btn ghost" style="padding:6px 10px" data-mvdel="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`).join('') : '<p class="muted small">Aucun mouvement pour l\'instant.</p>'}</div>
+  <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn ghost" id="cancel">Fermer</button></div>`, again);
+  document.querySelectorAll('#mvsens button').forEach(x=>x.onclick=()=>{ sens=x.dataset.s; document.querySelectorAll('#mvsens button').forEach(y=>y.setAttribute('aria-pressed',y===x)); $('#mvok').textContent = sens==='Dépense'?'Ajouter la dépense':'Ajouter l\'entrée d\'argent'; });
   $('#cancel').onclick = closeSheet;
-  $('#planEdit').onclick = () => { step = l.step; openEditor(l.kind, l.id); };
+  const pe = $('#planEdit'); if (pe) pe.onclick = () => { step = b.line.step; view = 'mois'; render(); openEditor(b.line.kind, b.line.id); };
+  $('#fixSolde').onclick = () => openFixSolde(bid);
+  $('#renBud').onclick = () => openRenameBudget(bid);
   $('#mvf').onsubmit = async e => { e.preventDefault(); const nom = $('#mv-nom').value.trim(), mt = Math.round(Math.abs(+$('#mv-mt').value||0)*100)/100;
     if (!nom) { $('#mv-nom').style.borderColor='var(--bad)'; $('#mv-nom').focus(); return; }
     if (!mt) { $('#mv-mt').style.borderColor='var(--bad)'; $('#mv-mt').focus(); return; }
-    const x = { id:rid('mvt'), mois:cur, ligneId:id, onglet:l.onglet, ligneNom:l.nom, nom, sens, montant:mt, par:F.nom, uid:F.user.uid, le:Date.now(), resteApres: reste + (sens==='Dépense' ? -mt : mt) };
-    F.mvts.push(x); render(); openBudget(id, true);
-    await setDoc(ref('mouvements', x.id), x);
-    await journal({ action:'Mouvement', onglet:'Mouvements', ligneId:x.id, champ:sens, nouveau:eur(mt,2), texte:(sens==='Dépense'?'a ajouté une dépense « ':'a ajouté une entrée « ') + nom + ' » de ' + eur(mt,2) + ' sur ' + l.nom });
-    script('mouvement', { mvt:x }); };
-  document.querySelectorAll('[data-mvdel]').forEach(b=>b.onclick=async ()=>{ if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent='Suppr. ?'; b.style.color='var(--bad)'; return; }
-    const x = F.mvts.find(y=>y.id===b.dataset.mvdel); F.mvts = F.mvts.filter(y=>y!==x); render(); openBudget(id, true);
-    await deleteDoc(ref('mouvements', x.id));
-    await journal({ action:'Suppression', onglet:'Mouvements', ligneId:x.id, ancien:x.nom, texte:'a supprimé le mouvement « ' + x.nom + ' » sur ' + l.nom });
-    script('mouvementSuppr', { id:x.id, nomLigne:l.nom, nomMvt:x.nom }); });
+    const p = addMvt(b, nom, sens, mt); openBudget(bid, true); await p; };
+  document.querySelectorAll('[data-mvdel]').forEach(x=>x.onclick=async ()=>{ if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent='Suppr. ?'; x.style.color='var(--bad)'; return; }
+    const m = F.mvts.find(y=>y.id===x.dataset.mvdel); F.mvts = F.mvts.filter(y=>y!==m); render(); openBudget(bid, true);
+    await deleteDoc(ref('mouvements', m.id));
+    await journal({ action:'Suppression', onglet:'Mouvements', ligneId:m.id, ancien:m.nom, texte:'a supprimé le mouvement « ' + m.nom + ' » sur ' + b.nom });
+    script('mouvementSuppr', { id:m.id, nomLigne:b.nom, nomMvt:m.nom }); pushSoldes(); });
+}
+// Corriger le montant d'un budget (démarrage, rattrapage) : enregistre l'écart comme une correction.
+function openFixSolde(bid){
+  const b = budOf(bid);
+  sheet(`<h2 style="margin-bottom:6px">Corriger « ${esc(b.nom)} »</h2><p class="muted small" style="margin:0 0 14px">Indiquez le montant réel disponible aujourd'hui. L'écart avec ${eur(b.solde,2)} est enregistré comme une correction, visible dans l'historique et le fichier Excel.</p>
+  <form id="fx"><div class="field"><label for="fx-v">Montant officiel (€)</label><input id="fx-v" type="number" inputmode="decimal" step="0.01" value="${+b.solde.toFixed(2)}"></div><p class="small muted" id="fx-d" style="margin:-4px 0 12px"></p>
+  <div class="row"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
+  const live = () => { const d = (+$('#fx-v').value||0) - b.solde; $('#fx-d').textContent = Math.abs(d)<0.005 ? 'Pas de changement.' : 'Correction de ' + (d>0?'+':'−') + eur(Math.abs(d),2) + '.'; };
+  $('#fx-v').oninput = live; live(); $('#cancel').onclick = () => openBudget(bid);
+  $('#fx').onsubmit = async e => { e.preventDefault(); const v = Math.round((+$('#fx-v').value||0)*100)/100, d = Math.round((v - b.solde)*100)/100;
+    if (Math.abs(d) < 0.005) return openBudget(bid);
+    const p = addMvt(b, 'Correction du montant', d>0?'Entrée':'Dépense', Math.abs(d), { ajustement:true }); openBudget(bid); await p; toast('« ' + b.nom + ' » est maintenant à ' + eur(v,2) + '.'); };
+}
+// Renommer un budget : toutes les lignes de tous les mois, le brouillon et le fichier Excel.
+function openRenameBudget(bid){
+  const b = budOf(bid), old = b.nom;
+  sheet(`<h2 style="margin-bottom:14px">Renommer le budget</h2><form id="rb"><div class="field"><label for="rb-n">Nom</label><input id="rb-n" value="${esc(old)}"></div>
+  <p class="muted small" style="margin:-4px 0 12px">Le nouveau nom s'applique partout : Budget, Mon mois (tous les mois) et le fichier Excel.</p>
+  <div class="row"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
+  $('#cancel').onclick = () => openBudget(bid);
+  $('#rb').onsubmit = async e => { e.preventDefault(); const nv = $('#rb-n').value.trim(); if (!nv || nv===old) return openBudget(bid);
+    const clash = Object.values(budgets()).find(x=>x.bid!==bid && slug(x.nom)===slug(nv));
+    if (clash) { toast('Un budget « ' + clash.nom + ' » existe déjà.'); return; }
+    closeSheet();
+    const fix = m => { let ch = false;
+      m.epargne.forEach(x=>{ if (bidOf(x,x.enveloppe)===bid) { x.bid = bid; x.enveloppe = nv; ch = true; } });
+      m.prelevements.forEach(x=>{ if (x.partie===2 && bidOf(x,x.nom)===bid) { x.bid = bid; x.nom = nv; ch = true; } });
+      m.repartition.forEach(x=>{ if (bidOf(x,x.poste)===bid) { x.bid = bid; x.poste = nv; ch = true; } });
+      return ch; };
+    const wb = writeBatch(db); let n = 0;
+    for (const [k, m] of Object.entries(F.months)) { const mm = clone(m); if (fix(mm)) { wb.set(ref('mois', k), mm); F.months[k] = mm; n++; } }
+    for (const [k, d] of Object.entries(F.drafts)) { const dd = clone(d); if (fix(dd.data)) { wb.set(ref('brouillons', F.user.uid + '_' + k), dd); F.drafts[k] = dd; } }
+    const np = clone(P()); if ((np.enveloppes||[]).includes(old)) { np.enveloppes = np.enveloppes.map(x=>x===old?nv:x); wb.set(doc(db, FOYER), { parametres:np }, { merge:true }); }
+    wb.set(doc(col('journal')), { le:Date.now(), par:F.nom, uid:F.user.uid, mois:'', action:'Renommage', onglet:'Budgets', ligneId:bid, champ:'Nom', ancien:old, nouveau:nv, texte:'a renommé le budget « ' + old + ' » en « ' + nv + ' »' });
+    await wb.commit(); render(); toast('Renommé' + (n ? ' dans ' + n + ' mois.' : '.'));
+    script('renommageBudget', { ancien:old, nouveau:nv }); pushSoldes(); };
 }
 
 function renameList(key, i){
   const L = LISTES[key], p = P(), old = i>=0 ? p[key][i] : '';
-  sheet(`<h2 style="margin-bottom:14px">${i>=0?'Renommer':'Ajouter'}</h2><form id="rf"><div class="field"><label for="r-n">${esc(L.t)}</label><input id="r-n" value="${esc(old)}"></div>
+  const isC = key==='comptes', budC = isC && (i>=0 ? (Array.isArray(p.comptesBudget) ? p.comptesBudget.includes(old) : true) : false);
+  sheet(`<h2 style="margin-bottom:14px">${i>=0?(isC?'Compte bancaire':'Renommer'):'Ajouter'}</h2><form id="rf"><div class="field"><label for="r-n">${esc(L.t)}</label><input id="r-n" value="${esc(old)}"></div>
+  ${isC?`<div class="field"><label for="r-b">Compte dédié aux budgets</label><select id="r-b"><option value="1" ${budC?'selected':''}>Oui : affiché dans l'onglet Budget</option><option value="0" ${budC?'':'selected'}>Non</option></select></div>`:''}
   ${i>=0&&L.champs.length?'<p class="muted small" style="margin:-4px 0 12px">Toutes les lignes qui utilisent « '+esc(old)+' » seront mises à jour, sur tous les mois, et dans le fichier Excel.</p>':''}
   <div class="row"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
   $('#cancel').onclick = closeSheet;
-  $('#rf').onsubmit = async e => { e.preventDefault(); const nv = $('#r-n').value.trim(); if (!nv || nv===old) return closeSheet();
-    if ((p[key]||[]).includes(nv)) { toast('« ' + nv + ' » existe déjà dans la liste.'); return; }
+  $('#rf').onsubmit = async e => { e.preventDefault(); const nv = $('#r-n').value.trim(); if (!nv) return closeSheet();
+    const wantB = isC && $('#r-b').value === '1', flagChange = isC && wantB !== budC;
+    if (nv===old && !flagChange) return closeSheet();
+    if (nv!==old && (p[key]||[]).includes(nv)) { toast('« ' + nv + ' » existe déjà dans la liste.'); return; }
     closeSheet();
     const np = clone(p); np[key] = np[key] || [];
+    if (isC) { let cb = Array.isArray(np.comptesBudget) ? np.comptesBudget : (flagChange ? [...np.comptes] : null);
+      if (cb) { cb = cb.filter(c=>c!==old && c!==nv); if (wantB) cb.push(nv); np.comptesBudget = cb; } }
     const b = writeBatch(db);
+    if (nv===old) { b.set(doc(db, FOYER), { parametres:np }, { merge:true }); await b.commit(); toast(wantB ? '« ' + nv + ' » est un compte budget.' : '« ' + nv + ' » n\'est plus affiché dans Budget.'); pushSoldes(); return; }
     if (i<0) { np[key].push(nv); b.set(doc(db, FOYER), { parametres:np }, { merge:true });
       b.set(doc(col('journal')), { le:Date.now(), par:F.nom, uid:F.user.uid, mois:'', action:'Ajout liste', onglet:'Paramètres', ligneId:'', champ:key, ancien:'', nouveau:nv, liste:key, texte:'a ajouté « ' + nv + ' » dans ' + L.t.toLowerCase() });
       await b.commit(); script('ajoutListe', { liste:key, valeur:nv }); return; }

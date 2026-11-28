@@ -42,6 +42,8 @@ function doPost(e) {
         case 'mouvementSuppr': out = mouvementSuppr_(who, req); break;
         case 'renommage': out = renommage_(who, req); break;
         case 'ajoutListe': out = ajoutListe_(who, req); break;
+        case 'renommageBudget': out = renommageBudget_(who, req); break;
+        case 'soldes': out = soldes_(who, req.soldes || []); break;
         case 'enregistrerTelephone': out = enregistrerTelephone_(who, req.token); break;
         default: throw new Error('Action inconnue : ' + req.action);
       }
@@ -162,7 +164,7 @@ function envoi_(who, req) {
   j.push([new Date(), who.nom, 'Envoi', 'Envois', '', 'Version', String((env.version || 1) - 1), String(env.version || 1)]);
   journal_(j);
   var n = (req.changes || []).length;
-  notifier_(who, 'Budget de ' + moisLabel_(k), who.nom + ' a envoyé le budget (' + n + ' modification' + (n > 1 ? 's' : '') + ').');
+  notifier_(who, 'Budget de ' + moisLabel_(k), who.nom + ' a mis à jour les budgets' + (n ? ' (' + n + ' modification' + (n > 1 ? 's' : '') + ')' : '') + '.');
   return { ok: true };
 }
 
@@ -200,6 +202,33 @@ function ajoutListe_(who, req) {
   var n = liste_(col).length;
   onglet_('Paramètres').getRange(n + 2, col).setValue(req.valeur);
   journal_([[new Date(), who.nom, 'Ajout', 'Paramètres', '', req.liste, '', req.valeur]]);
+  return { ok: true };
+}
+
+/* ---------- Budgets (enveloppes) ---------- */
+// Renomme un budget partout : Épargne (C), Prélèvements (D), Répartition (C), liste des enveloppes (Paramètres I).
+function renommageBudget_(who, req) {
+  [['Épargne', 3], ['Prélèvements', 4], ['Répartition', 3], ['Paramètres', 9]].forEach(function (c) {
+    var s = onglet_(c[0]), last = s.getLastRow(); if (last < 2) return;
+    s.getRange(2, c[1], last - 1, 1).createTextFinder(String(req.ancien)).matchEntireCell(true).matchCase(true).replaceAllWith(String(req.nouveau));
+  });
+  journal_([[new Date(), who.nom, 'Renommage', 'Budgets', '', 'Nom', req.ancien, req.nouveau]]);
+  return { ok: true };
+}
+// Onglet « Budgets » : solde de chaque enveloppe, réécrit à chaque changement (créé s'il n'existe pas).
+function soldes_(who, L) {
+  var ss = ss_(), s = ss.getSheetByName('Budgets');
+  if (!s) { s = ss.insertSheet('Budgets'); }
+  var head = ['Budget', 'Compte', 'Rubrique', 'Type', 'Compte budget', 'Total ajouté €', 'Entrées €', 'Dépenses €', 'Corrections €', 'Solde €', 'Mis à jour le', 'Par'];
+  s.clearContents();
+  var rows = L.map(function (b) { return [b.nom, b.compte, b.rubrique, b.type, b.budgetCompte ? 'Oui' : 'Non', b.ajoute, b.entrees, b.depenses, b.corrections, b.solde, new Date(), who.nom]; });
+  s.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+  if (rows.length) {
+    s.getRange(2, 1, rows.length, head.length).setValues(rows);
+    s.getRange(2, 6, rows.length, 5).setNumberFormat('#,##0.00 €');
+    s.getRange(2, 11, rows.length, 1).setNumberFormat('dd/mm/yyyy hh:mm');
+  }
+  s.setFrozenRows(1);
   return { ok: true };
 }
 
