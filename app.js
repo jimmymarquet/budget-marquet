@@ -284,9 +284,15 @@ function bilan(){
   const prev = calc(shiftKey(cur,-1)), dRev = prev ? c.R - prev.R : null;
   const recent = F.journal.slice(0,4);
   const { vis } = visibleBudgets(), gTot = vis.reduce((a,b)=>a+b.solde,0), gNeg = vis.filter(b=>b.solde<-0.005), gVir = vis.reduce((a,b)=>a+b.aVirer,0);
+  const GCOL = ['#9FE3C9','#FFFFFF','#FFD3B8','#B9CFFF','#F7E27A','#E7C6FF','#A8E6F0','#FFB3C7'], gC = {};
+  vis.forEach(b => gC[b.compte] = (gC[b.compte]||0) + b.solde);
+  const gAll = Object.entries(gC).sort((x,y)=>y[1]-x[1]).map(([n,v],i)=>({n, v, col:GCOL[i%GCOL.length]}));
+  const gParts = gAll.filter(f=>f.v>0.005), gNegC = gAll.filter(f=>f.v<-0.005), gPos = gParts.reduce((a,f)=>a+f.v,0) || 1;
   return `<div class="stack">
-  <button class="card" id="goBud" style="text-align:left;border:0;width:100%;cursor:pointer"><div class="row"><div class="sp"><h3 style="margin:0">Solde du budget général</h3><div class="num" style="font-family:var(--display);font-weight:700;font-size:30px;margin-top:2px"><span class="${gTot<-0.005?'neg':''}">${eur(gTot,2)}</span></div>
-    <div class="small muted">${vis.length} budget${vis.length>1?'s':''}${gNeg.length?` · <span class="neg">${gNeg.length} en négatif</span>`:''}${gVir>0.005?` · <span style="color:var(--warn)">${eur(gVir,2)} à virer</span>`:''}</div></div><span class="muted" style="font-size:22px">›</span></div></button>
+  <section class="card hero" id="goBud" role="button" tabindex="0" style="cursor:pointer"><div class="row"><h3 class="sp">Solde du budget général</h3><span style="font-size:20px;opacity:.8">›</span></div><div class="big num ${gTot<-0.005?'neg':''}">${eur(gTot)}</div>
+    <div class="small" style="opacity:.85">${vis.length} budget${vis.length>1?'s':''}${gNeg.length?` · <span class="neg">${gNeg.length} en négatif</span>`:''}${gVir>0.005?` · ${eur(gVir)} à virer`:''}</div>
+    <div class="flow">${gParts.map(f=>`<i style="width:${f.v/gPos*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
+    <div class="legend num">${gParts.concat(gNegC).map(f=>`<div><span class="dot" style="background:${f.col}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.n)}</span><b class="${f.v<-0.005?'neg':''}">${eur(f.v)}</b></div>`).join('')}</div></section>
   <section class="card hero"><h3>Revenus de ${mLabel(cur)}</h3><div class="big num">${eur(c.R)}</div>
     ${dRev!=null?`<div class="small" style="opacity:.85">${dRev>=0?'+':''}${eur(dRev)} par rapport au mois précédent</div>`:''}
     <div class="flow">${flow.map(f=>`<i style="width:${f.v/R*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
@@ -426,7 +432,7 @@ function reglages(){
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 9.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 10.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
