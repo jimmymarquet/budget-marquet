@@ -351,6 +351,7 @@ function budget(){
   return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):'Budget général (cumul de tous les mois)'}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
     <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
     ${vueSeg}${vis.length?'<button class="btn ghost" id="initBud" style="margin-top:10px;width:100%;background:rgba(255,255,255,.92)">Saisir les montants actuels de mes comptes</button>':''}</section>
+  <button class="add" id="newBud" style="margin:0">+ Ajouter un budget</button>
   <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée, modifier son budget général ou le renommer.</p>
   ${seg}${body}
   ${cachés.length?`<div class="note">${cachés.length} budget${cachés.length>1?'s sont':' est'} sur un compte qui n'est pas marqué « compte budget » (${esc([...new Set(cachés.map(b=>b.compte))].join(', '))}). Changez-le dans Réglages > Comptes bancaires.</div>`:''}
@@ -422,7 +423,7 @@ function reglages(){
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 7.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 8.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
@@ -441,6 +442,7 @@ function bindView(){
   v.querySelectorAll('[data-vir]').forEach(b=>b.onclick=()=>setVirement(b.dataset.vir, true));
   v.querySelectorAll('[data-virundo]').forEach(b=>b.onclick=()=>{ if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent='Remettre ?'; return; } setVirement(b.dataset.virundo, false); });
   const ib = $('#initBud'); if (ib) ib.onclick = openInit;
+  const nbu = $('#newBud'); if (nbu) nbu.onclick = openNewBudget;
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
   const bq = $('#bq'); if (bq) bq.oninput = () => { budgetQ = bq.value; render(); const n = $('#bq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   const nb = $('#notifBtn'); if (nb) nb.onclick = enableNotifications;
@@ -466,9 +468,9 @@ function summary(kind, x){ const c = calc(cur);
   if (kind==='rep') return pct(x.pct,1);
   return eur(mens(x),2) + ' / mois'; }
 
-function openEditor(kind, id){
+function openEditor(kind, id, opt = {}){
   const p = P(), m = monthData(cur), arr = m[TAB[kind]], it0 = id ? arr.find(x=>x.id===id) : null, isNew = !it0;
-  const partie = typeof STEPS()[step].id === 'number' ? STEPS()[step].id : 0;
+  const partie = opt.partie ?? (typeof STEPS()[step].id === 'number' ? STEPS()[step].id : 0);
   const it = it0 ? {...it0} : { id: rid({rev:'rev',env:'ep',prel:'pre',rep:'rep'}[kind]), source:'', enveloppe:'', nom:'', poste:'', montant:0, pct:0, compte: kind==='rev' ? '' : (p.comptes[0]||''), groupe:'Foyer', type: kind==='env'?2:0, partie, typePrel: partie===2 ? 'Provisions' : (p.typesPrelevement[0]||''), frequence: partie===2 ? 'Annuel' : 'Mensuel', note:'' };
   const t = {rev:'revenu', env:'enveloppe', rep:'part du reste', prel:'prélèvement'}[kind];
   const num = (fid,label,val,stepv='0.01') => `<div class="field"><label for="${fid}">${label}</label><input id="${fid}" type="number" inputmode="decimal" step="${stepv}" value="${+val||0}"></div>`;
@@ -482,7 +484,8 @@ function openEditor(kind, id){
   if (kind==='env') f += `<div class="two">${num('f-montant','Montant fixe (€)',it.montant)}${num('f-pct','% des revenus',+((it.pct||0)*100).toFixed(2),'0.1')}</div><p class="muted small" style="margin:-4px 0 12px" id="f-calc"></p>`;
   if (kind==='rep') f += num('f-pct','Part du reste (%)',+((it.pct||0)*100).toFixed(2),'0.1') + `<p class="muted small" style="margin:-4px 0 12px" id="f-calc"></p>`;
   f += `<div class="field"><label for="f-note">Note</label><input id="f-note" value="${esc(it.note||'')}" placeholder="Facultatif"></div>`;
-  sheet(`<h2 style="margin-bottom:14px">${isNew?'Nouveau '+t:'Modifier'}</h2><form id="ed">${f}
+  if (opt.fromBudget) f += `<div class="field"><label for="f-init">Montant actuel du budget (€)</label><div class="row" style="gap:8px"><input id="f-init" class="sp" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"><button type="button" class="btn ghost" data-neg="f-init" aria-label="Changer le signe (positif / négatif)" style="padding:8px 12px;font-size:16px">±</button></div></div><p class="muted small" style="margin:-6px 0 12px">Ce qu'il y a déjà sur le compte pour ce budget. Facultatif.</p>`;
+  sheet(`<h2 style="margin-bottom:14px">${opt.fromBudget?'Nouveau budget · '+esc(opt.titre):isNew?'Nouveau '+t:'Modifier'}</h2><form id="ed">${f}
     <div class="row" style="margin-top:6px">${isNew?'':'<button type="button" class="btn danger" id="del">Supprimer</button>'}<span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn" type="submit">Enregistrer</button></div></form>`);
   const live = () => { const c = calc(cur), o = $('#f-calc'); if (!o) return;
     if (kind==='prel') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0)/(FREQ[$('#f-freq').value]||1), 2) + ' à prévoir chaque mois.';
@@ -493,7 +496,7 @@ function openEditor(kind, id){
   const del = $('#del'); if (del) del.onclick = () => { if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent='Confirmer'; return; }
     const a2 = ensureDraft()[TAB[kind]]; a2.splice(a2.findIndex(x=>x.id===it0.id),1); closeSheet();
     draftChange({ action:'Suppression', onglet:ONGLET[kind], ligneId:it0.id, champ:'', ancien:nameOf(kind,it0), nouveau:'', texte:'a supprimé « ' + nameOf(kind,it0) + ' »' }); };
-  $('#ed').onsubmit = e => { e.preventDefault();
+  $('#ed').onsubmit = async e => { e.preventDefault();
     const nom = $('#f-nom').value.trim(); if (!nom) { $('#f-nom').focus(); $('#f-nom').style.borderColor='var(--bad)'; return; }
     const n = {...it, [nomField[0]]:nom, note:$('#f-note').value.trim(), par:F.nom, le:Date.now()};
     if (kind==='rev') { n.montant = +$('#f-montant').value||0; n.groupe = $('#f-groupe').value; n.compte = $('#f-compte').value; }
@@ -504,11 +507,24 @@ function openEditor(kind, id){
     if (kind==='env' || kind==='rep' || (kind==='prel' && n.partie===2)) { // ligne-budget : garder le même budget même si le nom change
       if (!n.bid) { if (it0) n.bid = bidOf(it0, nameOf(kind, it0)); else { const ex = Object.values(budgets()).find(b=>slug(b.nom)===slug(nom)); n.bid = ex ? ex.bid : 'b-' + slug(nom); } } }
     if (kind==='rep') { const others = calc(cur).m.repartition.filter(r=>r.id!==n.id).reduce((a,r)=>a+(+r.pct||0),0); if (others + n.pct > 1.0005) { $('#f-pct').style.borderColor='var(--bad)'; toast('La répartition dépasserait 100 %. Baissez ce pourcentage ou un autre.'); return; } }
-    const before = it0 ? summary(kind,it0) : '', after = summary(kind,n);
+    const before = it0 ? summary(kind,it0) : '', after = summary(kind,n), init = opt.fromBudget ? Math.round(numIn($('#f-init').value)*100)/100 : 0;
     const a2 = ensureDraft()[TAB[kind]], i2 = a2.findIndex(x=>x.id===n.id); if (i2>=0) a2[i2] = n; else a2.push(n);
     closeSheet();
     draftChange({ action: isNew?'Ajout':'Modification', onglet:ONGLET[kind], ligneId:n.id, champ: isNew?'':'Montant', ancien:before, nouveau:after,
-      texte: isNew ? 'a ajouté « ' + nom + ' » (' + after + ')' : 'a modifié « ' + nom + ' »' + (before!==after ? ' : ' + before + ' → ' + after : '') }); };
+      texte: isNew ? 'a ajouté « ' + nom + ' » (' + after + ')' : 'a modifié « ' + nom + ' »' + (before!==after ? ' : ' + before + ' → ' + after : '') });
+    if (opt.fromBudget) {
+      if (Math.abs(init) >= 0.01) await addMvt({ bid:n.bid, nom, solde:0, line:{ id:n.id, onglet:ONGLET[kind] } }, 'Montant de départ', init>0?'Entrée':'Dépense', Math.abs(init), { ajustement:true });
+      toast('« ' + nom + ' » ajouté dans Mon mois. Appuyez sur « ' + majLabel(cur) + ' » pour le créditer.'); } };
+}
+// « + Ajouter un budget » depuis l'onglet Budget : crée la ligne dans Mon mois (rubrique au choix).
+function openNewBudget(){
+  if (!monthData(cur)) { toast('Créez d\'abord ' + mLabel(cur) + ' dans Mon mois.'); return; }
+  const R = [['env', 'Épargne & enveloppes', 'Montant fixe et/ou % des revenus chaque mois.', 1, undefined], ['prel', P().parties[2], 'Dépense annuelle ou ponctuelle lissée sur les mois.', 4, 2], ['rep', 'Répartition du reste', 'Un pourcentage de ce qui reste.', 5, undefined]];
+  sheet(`<h2 style="margin-bottom:6px">Ajouter un budget</h2><p class="muted small" style="margin:0 0 12px">Il est ajouté à ${mLabel(cur)} dans Mon mois, puis crédité à la prochaine mise à jour du budget.</p>
+  <div class="list">${R.map((r,i)=>`<button class="item" data-nb="${i}"><div class="sp"><div class="t">${esc(r[1])}</div><div class="m">${esc(r[2])}</div></div><span class="muted">›</span></button>`).join('')}</div>
+  <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn ghost" id="cancel">Annuler</button></div>`);
+  $('#cancel').onclick = closeSheet;
+  document.querySelectorAll('[data-nb]').forEach(b => b.onclick = () => { const r = R[+b.dataset.nb]; step = r[3]; openEditor(r[0], null, { fromBudget:true, titre:r[1], partie:r[4] }); });
 }
 
 function openSend(){
