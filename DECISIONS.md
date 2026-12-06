@@ -2,6 +2,7 @@
 
 Une ligne par choix, la plus récente en haut. Format : `AAAA-MM-JJ — Choix : X plutôt que Y — Raison : …`
 
+- 2026-12-06 — Choix (Jimmy) : hypothèses H1 à H7 du fichier Excel validées telles quelles ; Dette et Bourse mis de côté ; ancien fichier gardé et corrigé plutôt qu'abandonné — Raison : il sert de sauvegarde.
 - 2026-12-06 — Choix : aligner le Google Sheet par une fonction Apps Script lancée depuis un menu (réécrit les formules du Tableau de bord et des KPI) plutôt que de faire modifier les formules à la main ou de faire calculer les montants par le script — Raison : Jimmy n'a qu'un clic à faire, le Sheet reste en formules (recalcul auto), la fonction vérifie la structure avant d'écrire et peut être relancée ; colonne Année des ratios KPI = moyenne des mois remplis.
 - 2026-12-06 — Choix (Jimmy) : dépense rapide et virements via 2 gros boutons en haut de l'onglet Budget plutôt qu'un bouton + flottant ou un onglet « Mode simple » — Raison : ce que Jimmy a décrit, sans changer la barre d'onglets que Jennifer connaît ; même logique de saisie que la fiche d'un budget (addMvt).
 - 2026-12-06 — Choix (confirmé par Jimmy) : tous les % et ratios (enveloppes, taux d'épargne, charges fixes, 50/30/20) sur « revenus hors loyer − effort locatif » plutôt que « revenus hors loyer » seuls — Raison : les 21 € ajoutés chaque mois pour le crédit sortent vraiment de la poche ; on n'épargne pas de l'argent qu'on n'a pas.
