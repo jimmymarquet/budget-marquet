@@ -4,6 +4,7 @@ Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque parti
 Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée passe de « À faire » à « Fait », cochée et datée.
 
 ## Fait
+- [x] **06/12/2026** : appli réglée avec Jimmy, pas à pas : point de départ en décembre 2026, comptes budget choisis, revenus et charges de l'appartement dans le groupe « Appartement » sur le compte IMMO, épargne des enfants séparée en deux, budget de décembre envoyé et montants actuels saisis.
 - [x] **06/12/2026** : notifications testées par Jimmy sur les deux téléphones, dans les deux sens (dépense de test).
 - [x] **06/12/2026** : nouveau `Code.gs` recollé et redéployé par Jimmy, `alignerBaseSheet` exécuté : Tableau de bord et KPI du Google Sheet sur la même base que l'appli. Le Sheet est réglé en français (formules avec « ; »), le script s'y adapte.
 - [x] **06/12/2026** : hypothèses H1 à H7 du fichier Excel validées. Bug de la cellule AG49 de décembre corrigé dans l'ancien fichier (gardé hors du dépôt).
