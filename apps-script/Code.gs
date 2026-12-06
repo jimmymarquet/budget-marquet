@@ -383,8 +383,14 @@ function alignerBaseSheet() {
   [23, 24, 25, 26].forEach(function (r) { kpi.getRange('O' + r).setFormula('=IFERROR(AVERAGE(C' + r + ':N' + r + '),"")'); });
   var nKpi = remplacerBaseEnveloppes_(kpi, '([C-N])7\\b', function (col) { return col + '$35'; });
 
-  var msg = 'Calculs alignés sur l\'appli : ' + (nTb + nKpi) + ' formules d\'enveloppes en % passées sur la base (revenus hors loyer + net locatif), ratios mis à jour.';
+  // Bilan : formules d'enveloppes déjà sur la base / restées sur l'ancien calcul (total des revenus).
+  var compte = function (s, re) { var n = 0; s.getDataRange().getFormulas().forEach(function (l) { l.forEach(function (x) { if (re.test(x)) n++; }); }); return n; };
+  var ok = compte(tb, /Ep_Pct[^*]*\)\*\$C\$25/) + compte(kpi, /Ep_Pct[^*]*\)\*[C-N]\$35/);
+  var reste = compte(tb, /Ep_Pct[^*]*\)\*\$C\$12/) + compte(kpi, /Ep_Pct[^*]*\)\*[C-N]7\b/);
+  var msg = 'Calculs alignés sur l\'appli : ' + ok + ' formules d\'enveloppes en % sur la base (revenus hors loyer + net locatif), dont ' + (nTb + nKpi) +
+    ' modifiées maintenant ; ' + reste + ' encore sur l\'ancien calcul. Ratios mis à jour.';
   console.log(msg);
-  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { /* lancé depuis l'éditeur : pas de fenêtre */ }
+  // Petit message en bas à droite du Sheet : contrairement à une fenêtre, il ne bloque pas le script.
+  ss_().toast(msg, 'Budget Marquet', 15);
   return msg;
 }
