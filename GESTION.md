@@ -40,9 +40,9 @@ Si `apps-script/Code.gs` change : Jimmy le recolle dans le Google Sheet (Extensi
 | `apps-script/` | Script du Google Sheet (miroir Excel + notifications). |
 | `firestore.rules.exemple` | Modèle des règles de sécurité, à coller dans la console avec les vraies adresses. |
 
-Données Firestore (sous `foyers/marquet`) : `parametres` (dans le document), `mois/{AAAA-MM}`, `brouillons/{uid}_{AAAA-MM}`, `mouvements/{id}`, `journal/{id}`, `membres/{uid}`.
+Données Firestore (sous `foyers/marquet`) : `parametres` (dans le document ; `parametres.moisDepart` = point de départ, les mois d'avant ne sont pas chargés), `mois/{AAAA-MM}`, `brouillons/{uid}_{AAAA-MM}`, `mouvements/{id}`, `journal/{id}`, `membres/{uid}`.
 
-Contrat avec le Google Sheet : noms d'onglets et de colonnes figés. Les listes Parties, Types et Groupes des Paramètres sont repérées **par leur position** : ne jamais les réordonner.
+Contrat avec le Google Sheet : noms d'onglets et de colonnes figés. Les listes Parties, Types et Groupes des Paramètres sont repérées **par leur position** : ne jamais les réordonner. Le 3e groupe (« Appartement ») est le groupe locatif : ses loyers et ses charges donnent le net locatif, base des enveloppes en %.
 
 ## Automatisations Claude Code (dans `.claude/`)
 - **Hook `protege-depot`** : bloque la création d'une copie de fichier (`*-copie*`, `*-old*`, `*-v2*`…) et d'un vrai `firestore.rules`.

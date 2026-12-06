@@ -3,6 +3,7 @@
 Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque partie.
 
 ## Fait
+- **06/12/2026 (v14)** : net locatif (loyers − charges du 3e groupe « Appartement ») ; les enveloppes en % se calculent sur revenus hors loyers + net locatif ; carte « Effort locatif » / « Net locatif » dans le Bilan et détail dans Mon mois > Revenus. Point de départ dans Réglages (« Débuter avec l'appli ») : les mois d'avant restent dans Firestore mais ne comptent plus, réversible. Bouton « Saisir les montants actuels » lisible en thème sombre. Testé aux émulateurs (clair et sombre).
 - **06/12/2026 (v13)** : bonnes pratiques du projet. GESTION.md, ROADMAP.md, DECISIONS.md et CLAUDE.md ; design tokens réorganisés en primitives + rôles (standards-ui), couleurs en dur de `app.js` remplacées par des tokens, bloc du thème sombre en double retiré ; hook anti-copie et skill `/livrer-version`. Vérifié aux émulateurs : 30 écrans identiques avant / après (clair et sombre).
 - **28/11/2026 (v12)** : Mon mois en 7 étapes avec Récapitulatif ; virements par compte dans Budget, Bilan et Mon mois ; carte « Solde du budget général » en haut du Bilan ; bouton ± et montants négatifs en rouge ; « + Ajouter un budget » depuis l'onglet Budget ; mise à jour de l'appli sans cache périmé.
 - **28/11/2026** : onglet Virements (dépense payée par Jimmy ou Jennifer, statut « à faire » puis « fait ») ; vue Budget général / mois ; saisie groupée des montants actuels.
@@ -27,16 +28,13 @@ Qualité du code (refactorisations non faites car plus risquées, à faire par p
 - Ajouter des tests automatiques des calculs (reste à répartir, répartition ≤ 100 %, soldes cumulés, virements) avec les émulateurs Firebase.
 - Ajouter une vérification automatique sur GitHub (Actions) à chaque pull request : syntaxe JS, tokens CSS tous définis, pas d'adresse e-mail ni de `firestore.rules` réel dans le dépôt.
 
-Défauts relevés (déjà présents avant la v13)
-- Thème sombre, onglet Budget : le bouton « Saisir les montants actuels de mes comptes » est blanc sur fond clair, texte quasi illisible.
-
 Outillage Claude Code (recommandations du skill claude-code-setup, non installées)
 - Serveur MCP **Playwright** : permettrait à Claude de vérifier l'appli à l'écran à chaque changement.
 - Sous-agent **revue-ui** (`.claude/agents/`) : relit chaque modification d'interface selon standards-ui (contraste AA, zones de 44 px, états).
 - Hook **après modification** : lancer `node --check app.js` et la vérification des tokens automatiquement.
 
 Fonctionnalités
-- **Point de départ de la budgétisation** (demandé le 06/12/2026). Fonction « Débuter avec l'appli » dans Réglages : choisir le mois de départ (ici décembre 2026) ; les mois, mouvements et soldes d'avant ne comptent plus. Recommandé : réinitialisation guidée avec écran de confirmation (et rappel de ce qui sera effacé) plutôt qu'une suppression silencieuse. À trancher : supprimer les mois d'avant dans Firestore et le Google Sheet, ou les garder en archive en fixant seulement un « mois de départ » (`parametres.moisDepart`) ignoré par les calculs. Noter le choix dans DECISIONS.md.
-- **Revenus locatifs en net** (validé par Jimmy le 06/12/2026). Relier chaque loyer encaissé (locataires) à son crédit et à ses charges (taxe foncière comprise) et calculer un résultat net locatif = loyer − crédit − charges. La base de l'épargne et des enveloppes en % (« se payer en premier ») devient salaires + résultat net locatif, jamais le loyer brut. Un net négatif est déduit de la base (aujourd'hui environ −21 € par mois que Jimmy complète de sa poche : base = salaires − 21 €) et affiché clairement comme un effort mensuel, avec un KPI « Effort locatif » dans le Bilan. À prévoir : lien loyer ↔ crédit dans l'étape Revenus de Mon mois, affichage du net (Mon mois et Bilan), nouveau calcul de la base dans `calcData` (et identique dans le Google Sheet), colonne(s) dans l'onglet Revenus du Sheet (contrat de données à mettre à jour).
+- **Google Sheet : même base d'épargne que l'appli.** Le tableau de bord Excel calcule encore les enveloppes en % sur le total des revenus : remplacer par revenus − charges du groupe « Appartement » quand ce groupe a des loyers (formule à modifier dans le Sheet, la colonne Groupe est déjà remplie par l'appli).
+- **Point de départ, suppression définitive** (si Jimmy le demande) : effacer les mois archivés dans Firestore et le Google Sheet, avec confirmation.
 - Retour Excel → appli (déclencheur Apps Script qui relit les modifications faites à la main dans le Sheet).
 - Version Firebase : `10.12.2` à mettre à jour un jour, en testant aux émulateurs avant.

@@ -64,7 +64,12 @@ const calc = k => calcData(monthData(k));
 function calcData(m){
   if (!m) return null;
   const R = m.revenus.reduce((a,r)=>a+(+r.montant||0),0);
-  const envAmt = e => (+e.montant||0) + (+e.pct||0)*R;
+  // Locatif : revenus et prélèvements du 3e groupe (« Appartement »). Les enveloppes en % se calculent sur
+  // salaires + net locatif (loyers − charges du groupe), jamais sur le loyer brut. Un net négatif réduit la base.
+  const gLoc = P().groupes?.[2], loyers = gLoc ? m.revenus.filter(r=>r.groupe===gLoc).reduce((a,r)=>a+(+r.montant||0),0) : 0;
+  const chargesLoc = loyers > 0 ? m.prelevements.filter(p=>p.groupe===gLoc).reduce((a,p)=>a+mens(p),0) : 0;
+  const netLoc = loyers - chargesLoc, base = R - chargesLoc;
+  const envAmt = e => (+e.montant||0) + (+e.pct||0)*base;
   const E = m.epargne.reduce((a,e)=>a+envAmt(e),0);
   const sec = [0,0,0]; m.prelevements.forEach(p => sec[p.partie] += mens(p));
   const C = sec[0]+sec[1]+sec[2], reste = R - E - C;
@@ -77,7 +82,7 @@ function calcData(m){
   m.prelevements.forEach(p=>add(p.type,p.compte,mens(p)));
   m.repartition.forEach(r=>add(r.type,r.compte,repAmt(r)));
   const credits = {}; m.revenus.forEach(r=>{ if (r.compte) credits[r.compte] = (credits[r.compte]||0) + (+r.montant||0); });
-  return { m, R, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
+  return { m, R, base, gLoc, loyers, chargesLoc, netLoc, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
 }
 function allLines(c){
   const out = [], parts = P().parties;
@@ -202,6 +207,7 @@ function render(){
   if (F.foyerOk === null) { v.innerHTML = '<div class="card empty"><p class="muted">Chargement du budget…</p></div>'; return; }
   const nv = virAFaire().length, vb = $('#virBadge'); if (vb) { vb.hidden = !nv; vb.textContent = nv; }
   if (view === 'virements') { v.innerHTML = virements(); bindView(); return; }
+  if (depart() && cur < depart() && view !== 'reglages' && view !== 'conseils') { v.innerHTML = archiveView(); bindView(); return; }
   if (view !== 'reglages' && view !== 'comptes' && !monthData(cur)) { v.innerHTML = emptyMonthView(); bindEmpty(); return; }
   v.innerHTML = (view!=='reglages' && view!=='conseils' ? draftBanner() : '') +
     (view==='bilan' ? bilan() : view==='mois' ? mois() : view==='comptes' ? budget() : view==='conseils' ? conseils() : reglages());
@@ -321,6 +327,7 @@ function bilan(){
     <div class="card kpi"><h3>Taux d'épargne</h3><div class="v num">${pct(tauxEp,1)}</div><div class="s num">${eur(c.byType[2])} mis de côté</div><span class="chip ${tauxEp>=cibleEp?'c-ok':tauxEp>=cibleEp/2?'c-warn':'c-bad'}">${tauxEp>=cibleEp?'Objectif atteint':'Objectif : '+pct(cibleEp)}</span></div>
     <div class="card kpi"><h3>Reste à répartir</h3><div class="v num" style="${c.reste<0?'color:var(--color-danger)':''}">${eur(c.reste)}</div><div class="s num">${pct(c.reste/R,1)} des revenus</div>${c.reste<0?'<span class="chip c-bad">Budget dépassé</span>':pctChip}</div>
     <div class="card kpi"><h3>Poids des charges fixes</h3><div class="v num">${pct(c.sec[1]/R)}</div><div class="s num">${eur(c.sec[1])} par mois</div><span class="chip ${c.sec[1]/R<=plafFix?'c-ok':'c-warn'}">${c.sec[1]/R<=plafFix?'Sous le plafond de '+pct(plafFix):'Au-dessus de '+pct(plafFix)}</span></div>
+    ${c.loyers > 0.005 ? `<div class="card kpi"><h3>${c.netLoc < -0.005 ? 'Effort locatif' : 'Net locatif'}</h3><div class="v num ${c.netLoc<-0.005?'text-danger':''}">${eur(c.netLoc)}</div><div class="s num">${eur(c.loyers)} de loyers − ${eur(c.chargesLoc)} de charges</div><span class="chip ${c.netLoc < -0.005 ? 'c-warn' : 'c-ok'}">${c.netLoc < -0.005 ? 'À compléter chaque mois' : 'Le locatif rapporte'}</span></div>` : ''}
     <div class="card kpi"><h3>Provisions annuelles</h3><div class="v num">${eur(c.annuelAnticipe)}</div><div class="s num">soit ${eur(c.sec[2])} à mettre de côté / mois</div></div>
   </div>
   <section class="card"><div class="row" style="margin-bottom:12px"><h2 class="sp">Besoins, envies, épargne</h2><span class="small muted">règle ${Math.round(target[0]*100)}/${Math.round(target[1]*100)}/${Math.round(target[2]*100)}</span></div>
@@ -333,11 +340,13 @@ function bilan(){
 
 /* ---------- Mon mois ---------- */
 const STEPS = () => { const p = P().parties; return [{id:'rev',n:'Revenus'},{id:'env',n:'Épargne & enveloppes'},{id:0,n:p[0]},{id:1,n:p[1]},{id:2,n:p[2]},{id:'rep',n:'Répartition du reste'},{id:'recap',n:'Récapitulatif'}]; };
+// Détail du net locatif (affiché quand un revenu est dans le groupe locatif).
+const locNote = c => c.loyers > 0.005 ? `<div class="note mt-3">Loyers (${esc(c.gLoc)}) ${eur(c.loyers,2)} − charges du même groupe ${eur(c.chargesLoc,2)} = <b class="num ${c.netLoc<-0.005?'text-danger':''}">net locatif ${eur(c.netLoc,2)}</b>.<br>Les enveloppes en % se calculent sur <b class="num">${eur(c.base,2)}</b> (revenus hors loyers + net locatif).</div>` : '';
 const head = (t, v, hint) => `<div class="sechead"><div class="sp"><h2>${esc(t)}</h2></div><div class="total num">${eur(v,2)}</div></div><p class="muted small" style="margin:0 0 4px">${esc(hint)}</p>`;
 function mois(){
   const c = calc(cur), st = STEPS(), cs = st[step]; let body = '';
-  if (cs.id === 'rev') body = head('Revenus du mois', c.R, 'Salaires, loyer perçu, CAF…') + `<div class="list">${c.m.revenus.map(r=>`<button class="item" data-edit="rev" data-id="${r.id}"><div class="sp"><div class="t">${esc(r.source)}</div><div class="m">${esc(r.groupe||'')}${r.compte?' · crédité sur '+esc(r.compte):''}</div></div><div class="a num">${eur(r.montant,2)}<small>${pct(r.montant/(c.R||1),1)}</small></div></button>`).join('')}</div><button class="add" data-add="rev">+ Ajouter un revenu</button>`;
-  else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus. Chaque ligne est un budget : son montant s\'ajoute à l\'onglet Budget à la mise à jour.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+' des revenus':''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
+  if (cs.id === 'rev') body = head('Revenus du mois', c.R, 'Salaires, loyer perçu, CAF…') + `<div class="list">${c.m.revenus.map(r=>`<button class="item" data-edit="rev" data-id="${r.id}"><div class="sp"><div class="t">${esc(r.source)}</div><div class="m">${esc(r.groupe||'')}${r.compte?' · crédité sur '+esc(r.compte):''}</div></div><div class="a num">${eur(r.montant,2)}<small>${pct(r.montant/(c.R||1),1)}</small></div></button>`).join('')}</div><button class="add" data-add="rev">+ Ajouter un revenu</button>${locNote(c)}`;
+  else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus. Chaque ligne est un budget : son montant s\'ajoute à l\'onglet Budget à la mise à jour.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+(c.loyers>0.005?' de la base':' des revenus'):''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
   else if (cs.id === 'recap') { const pend = isPending(cur), delta = budgetDelta(), dTot = delta.reduce((a,x)=>a+x.v,0), v = F.months[cur]?.envoi;
     const kp = (t, val, bad) => `<div class="card kpi" style="box-shadow:none;background:var(--color-bg)"><h3>${esc(t)}</h3><div class="v num" style="font-size:20px;${bad?'color:var(--color-danger)':''}">${eur(val)}</div></div>`;
     body = `<div class="sechead"><div class="sp"><h2>Récapitulatif de ${mLabel(cur)}</h2></div></div>
@@ -373,7 +382,7 @@ function visibleBudgets(){
 }
 function budget(){
   const { vis, cachés } = visibleBudgets(), tot = vis.reduce((a,b)=>a+bVal(b),0), aVirer = vis.reduce((a,b)=>a+b.aVirer,0);
-  const vueSeg = `<div class="seg" role="group" aria-label="Vue" style="margin-top:12px;background:rgba(255,255,255,.15)">${[['general','Budget général'],['mois','Alloué en '+MCOURT[+cur.split('-')[1]-1]]].map(([k,n])=>`<button type="button" data-bv="${k}" aria-pressed="${budgetVue===k}">${n}</button>`).join('')}</div>`;
+  const vueSeg = `<div class="seg" role="group" aria-label="Vue" style="margin-top:12px">${[['general','Budget général'],['mois','Alloué en '+MCOURT[+cur.split('-')[1]-1]]].map(([k,n])=>`<button type="button" data-bv="${k}" aria-pressed="${budgetVue===k}">${n}</button>`).join('')}</div>`;
   const ajoute = vis.reduce((a,b)=>a+b.allocCur,0), dep = vis.reduce((a,b)=>a+b.depCur,0);
   const seg = `<div class="seg" role="group" aria-label="Regrouper">${[['compte','Par compte'],['nom','Par nom'],['type','Par type']].map(([k,n])=>`<button type="button" data-bm="${k}" aria-pressed="${budgetMode===k}">${n}</button>`).join('')}</div>`;
   const groups = (keyFn, subFn, order, labelFn = k=>k) => { const g = {}; vis.forEach(b=>{ const k = keyFn(b); (g[k] = g[k]||[]).push(b); });
@@ -386,9 +395,9 @@ function budget(){
   else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
   else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
     body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):'Budget général (cumul de tous les mois)'}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
+  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):(depart() ? 'Budget général (depuis ' + mLabel(depart()) + ')' : 'Budget général (cumul de tous les mois)')}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
     <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
-    ${vueSeg}${vis.length?'<button class="btn ghost" id="initBud" style="margin-top:10px;width:100%;background:rgba(255,255,255,.92)">Saisir les montants actuels de mes comptes</button>':''}</section>
+    ${vueSeg}${vis.length?'<button class="btn on-hero" id="initBud" style="margin-top:10px;width:100%">Saisir les montants actuels de mes comptes</button>':''}</section>
   ${virMoisCard()}
   <button class="add" id="newBud" style="margin:0">+ Ajouter un budget</button>
   <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée, modifier son budget général ou le renommer.</p>
@@ -443,13 +452,43 @@ function conseils(){
   <p class="muted small" style="margin:0 4px">Estimations à partir de vos lignes de budget et d'hypothèses simples, indiquées sur chaque carte. Une même ligne n'est comptée qu'une fois dans le total.</p></div>`;
 }
 
+/* ---------- Point de départ ---------- */
+function archiveView(){
+  return `<div class="card empty"><h2>${mLabel(cur).replace(/^./, x => x.toUpperCase())} est archivé</h2><p class="muted small">Le budget démarre en ${mLabel(depart())}. Les mois d'avant sont gardés mais ne comptent plus dans les budgets ni dans le Bilan.</p>
+  <div class="stack mt-3"><button class="btn" data-gomois="${depart()}">Aller à ${mLabel(depart())}</button></div></div>`;
+}
+function departCard(){
+  const d = depart();
+  return `<section class="card"><h2>Point de départ</h2>
+  <p class="muted small mt-1 mb-3">${d ? `Le budget démarre en <b>${mLabel(d)}</b>. Les mois d'avant sont archivés : ils ne comptent plus, mais rien n'est effacé.` : 'Choisissez le mois où vous commencez vraiment avec l\'appli. Les mois d\'avant ne compteront plus dans les budgets, les soldes et le Bilan. Rien n\'est effacé.'}</p>
+  <div class="row"><button class="btn" id="departBtn">${d ? 'Changer le point de départ' : 'Débuter avec l\'appli'}</button>${d ? '<button class="btn ghost" id="departOff">Retirer</button>' : ''}</div></section>`;
+}
+function openDepart(off){
+  const d = off ? '' : cur, avant = k => d ? k < d : false;
+  const nM = Object.keys(RAW.months).filter(avant).length, nMv = RAW.mvts.filter(x => avant(x.mois||'')).length;
+  sheet(off ? `<h2>Retirer le point de départ ?</h2><p class="muted small">Tous les mois archivés comptent de nouveau dans les budgets, les soldes et le Bilan, sur les deux téléphones.</p>
+    <div class="navsteps"><button class="btn ghost" id="dCancel">Annuler</button><button class="btn sp" id="dOk">Retirer</button></div>`
+  : `<h2>Débuter en ${mLabel(d)} ?</h2>
+    <p class="small">Le budget démarre au mois affiché en haut de l'écran (changez de mois avec les flèches avant d'ouvrir ce réglage).</p>
+    <div class="note mb-3">${nM ? `<b>${nM} mois</b> avant ${mLabel(d)}` : 'Aucun mois'} et <b>${nMv} dépense${nMv>1?'s':''} ou entrée${nMv>1?'s':''}</b> ne compteront plus. Les soldes des budgets repartent de ${mLabel(d)}. Rien n'est effacé : vous pourrez retirer le point de départ ici.</div>
+    <p class="muted small">Ensuite, dans Budget, utilisez « Saisir les montants actuels de mes comptes » pour repartir des vrais soldes.</p>
+    <div class="navsteps"><button class="btn ghost" id="dCancel">Annuler</button><button class="btn sp" id="dOk">Débuter en ${mLabel(d)}</button></div>`, true);
+  $('#dCancel').onclick = closeSheet;
+  $('#dOk').onclick = async () => {
+    const np = clone(P()); if (d) np.moisDepart = d; else delete np.moisDepart;
+    await setDoc(doc(db, FOYER), { parametres:np }, { merge:true });
+    await journal({ action:'Point de départ', champ:'Mois de départ', ancien:depart(), nouveau:d, texte: d ? 'a fixé le début du budget en ' + mLabel(d) : 'a retiré le point de départ du budget' });
+    F.params = np; applyDepart(); closeSheet(); render(); pushSoldes(); toast(d ? 'Le budget démarre en ' + mLabel(d) + '.' : 'Tous les mois comptent de nouveau.');
+  };
+}
+
 /* ---------- Réglages ---------- */
 const LISTES = {
   comptes:{t:'Comptes bancaires', h:'Touchez un compte pour le renommer ou choisir s\'il est un compte budget (●). Seuls les comptes budget apparaissent dans l\'onglet Budget.', champs:[['revenus','compte'],['epargne','compte'],['prelevements','compte'],['repartition','compte']]},
   typesPrelevement:{t:'Types de prélèvement', h:'Charges fixes, mensualisation, variables, provisions…', champs:[['prelevements','typePrel']]},
   sources:{t:'Sources de revenus', h:'Proposées quand vous ajoutez un revenu.', champs:[['revenus','source']]},
   enveloppes:{t:'Noms d\'enveloppes', h:'Proposés quand vous ajoutez une enveloppe. Pour renommer un budget existant, passez par l\'onglet Budget.', champs:[['epargne','enveloppe']]},
-  groupes:{t:'Groupes', h:'Foyer, maison, appartement… Les 3 premiers ne changent pas de place.', champs:[['revenus','groupe'],['prelevements','groupe']], fixes:3},
+  groupes:{t:'Groupes', h:'Foyer, maison, appartement… Les 3 premiers ne changent pas de place. Le 3e est le groupe locatif : ses loyers et ses charges donnent le net locatif.', champs:[['revenus','groupe'],['prelevements','groupe']], fixes:3},
   parties:{t:'Rubriques du parcours', h:'Renommez-les librement. Leur ordre reste fixe.', champs:[], fixes:3, renommerSeul:true},
   types:{t:'Types de dépense', h:'Besoin, envie, épargne : ils alimentent la règle 50/30/20.', champs:[], fixes:3, renommerSeul:true},
 };
@@ -459,10 +498,11 @@ function reglages(){
   const notifState = !('Notification' in self) ? 'Ce navigateur ne gère pas les notifications.' : Notification.permission==='granted' ? 'Activées sur ce téléphone.' : Notification.permission==='denied' ? 'Bloquées : autorisez-les dans les réglages du téléphone (Chrome > Notifications).' : 'Pas encore activées sur ce téléphone.';
   return `<div class="stack">
   <section class="card"><h2>Notifications</h2><p class="muted small" style="margin:4px 0 10px">${notifState} Vous êtes prévenu quand ${other()} envoie le budget ou ajoute une dépense.</p>${'Notification' in self && Notification.permission!=='denied'?`<button class="btn" id="notifBtn">${Notification.permission==='granted'?'Réenregistrer ce téléphone':'Activer les notifications'}</button>`:''}</section>
+  ${departCard()}
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 13.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 14.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
@@ -481,6 +521,9 @@ function bindView(){
   v.querySelectorAll('[data-vir]').forEach(b=>b.onclick=()=>setVirement(b.dataset.vir, true));
   v.querySelectorAll('[data-virundo]').forEach(b=>b.onclick=()=>{ if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent='Remettre ?'; return; } setVirement(b.dataset.virundo, false); });
   const ib = $('#initBud'); if (ib) ib.onclick = openInit;
+  const db1 = $('#departBtn'); if (db1) db1.onclick = () => openDepart(false);
+  const db2 = $('#departOff'); if (db2) db2.onclick = () => openDepart(true);
+  v.querySelectorAll('[data-gomois]').forEach(b=>b.onclick=()=>{ cur = b.dataset.gomois; render(); });
   const gb = $('#goBud'); if (gb) gb.onclick = () => { view = 'comptes'; budgetVue = 'general'; render(); window.scrollTo({top:0}); };
   const nbu = $('#newBud'); if (nbu) nbu.onclick = openNewBudget;
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
@@ -504,7 +547,7 @@ const ONGLET = { rev:'Revenus', env:'Épargne', prel:'Prélèvements', rep:'Rép
 const nameOf = (kind, x) => kind==='rev' ? x.source : kind==='env' ? x.enveloppe : kind==='prel' ? x.nom : x.poste;
 function summary(kind, x){ const c = calc(cur);
   if (kind==='rev') return eur(x.montant,2);
-  if (kind==='env') return eur((+x.montant||0) + (+x.pct||0)*c.R, 2);
+  if (kind==='env') return eur((+x.montant||0) + (+x.pct||0)*c.base, 2);
   if (kind==='rep') return pct(x.pct,1);
   return eur(mens(x),2) + ' / mois'; }
 
@@ -529,7 +572,7 @@ function openEditor(kind, id, opt = {}){
     <div class="row" style="margin-top:6px">${isNew?'':'<button type="button" class="btn danger" id="del">Supprimer</button>'}<span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn" type="submit">Enregistrer</button></div></form>`);
   const live = () => { const c = calc(cur), o = $('#f-calc'); if (!o) return;
     if (kind==='prel') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0)/(FREQ[$('#f-freq').value]||1), 2) + ' à prévoir chaque mois.';
-    else if (kind==='env') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0) + (+$('#f-pct').value||0)/100*c.R, 2) + ' ce mois-ci.';
+    else if (kind==='env') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0) + (+$('#f-pct').value||0)/100*c.base, 2) + ' ce mois-ci.';
     else { const others = c.m.repartition.filter(r=>r.id!==it.id).reduce((a,r)=>a+(+r.pct||0),0), pv = (+$('#f-pct').value||0)/100; o.textContent = 'Soit ' + eur(pv*Math.max(c.reste,0),2) + ' ce mois-ci. Total réparti : ' + pct(others+pv,1) + (others+pv>1.0005?' (au-dessus de 100 %)':''); o.style.color = others+pv>1.0005?'var(--color-danger)':''; } };
   document.querySelectorAll('#ed input, #ed select').forEach(i=>i.addEventListener('input',live)); live();
   $('#cancel').onclick = closeSheet;
@@ -812,13 +855,21 @@ function whoScreen(){
 }
 let loginMsg = '';
 function denied(){ unsubs.forEach(u=>u()); unsubs = []; loginMsg = 'Le compte ' + F.user.email + ' n\'est pas autorisé. Connectez-vous avec le compte Google de Jimmy ou de Jennifer.'; signOut(auth); }
+/* Point de départ : les mois et mouvements d'avant parametres.moisDepart sont gardés dans Firestore (archive)
+   mais ne sont jamais chargés dans F : ils ne comptent dans aucun calcul. Retirer le point de départ les fait revenir. */
+const RAW = { months:{}, drafts:{}, mvts:[] };
+const depart = () => P().moisDepart || '';
+function applyDepart(){
+  const d = depart(), keep = k => !d || k >= d, pick = o => Object.fromEntries(Object.entries(o).filter(([k]) => keep(k)));
+  F.months = pick(RAW.months); F.drafts = pick(RAW.drafts); F.mvts = RAW.mvts.filter(x => keep(x.mois||''));
+}
 function start(){
   $('#login').hidden = true; $('#main').hidden = false; render();
   const err = e => { if (e.code === 'permission-denied') denied(); else console.warn(e); };
-  unsubs.push(onSnapshot(doc(db, FOYER), s => { F.foyerOk = s.exists(); if (s.exists()) F.params = s.data().parametres; render(); }, err));
-  unsubs.push(onSnapshot(col('mois'), s => { F.months = {}; s.forEach(d => F.months[d.id] = d.data()); render(); }, err));
-  unsubs.push(onSnapshot(query(col('brouillons'), where('uid','==',F.user.uid)), s => { const nd = {}; s.forEach(d => { const x = d.data(); nd[x.mois] = x; }); F.drafts = nd; render(); }, err));
-  unsubs.push(onSnapshot(col('mouvements'), s => { F.mvts = []; s.forEach(d => F.mvts.push(d.data())); render(); }, err));
+  unsubs.push(onSnapshot(doc(db, FOYER), s => { F.foyerOk = s.exists(); if (s.exists()) F.params = s.data().parametres; applyDepart(); render(); }, err));
+  unsubs.push(onSnapshot(col('mois'), s => { RAW.months = {}; s.forEach(d => RAW.months[d.id] = d.data()); applyDepart(); render(); }, err));
+  unsubs.push(onSnapshot(query(col('brouillons'), where('uid','==',F.user.uid)), s => { const nd = {}; s.forEach(d => { const x = d.data(); nd[x.mois] = x; }); RAW.drafts = nd; applyDepart(); render(); }, err));
+  unsubs.push(onSnapshot(col('mouvements'), s => { RAW.mvts = []; s.forEach(d => RAW.mvts.push(d.data())); applyDepart(); render(); }, err));
   unsubs.push(onSnapshot(query(col('journal'), orderBy('le','desc'), limit(100)), s => { F.journal = []; s.forEach(d => F.journal.push(d.data())); render(); }, err));
   isSupported().then(ok => { if (ok && Notification.permission === 'granted') onMessage(getMessaging(app), m => toast((m.notification?.title||'') + ' · ' + (m.notification?.body||''))); });
 }

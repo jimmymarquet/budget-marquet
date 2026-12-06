@@ -2,6 +2,8 @@
 
 Une ligne par choix, la plus récente en haut. Format : `AAAA-MM-JJ — Choix : X plutôt que Y — Raison : …`
 
+- 2026-12-06 — Choix : point de départ par « archive » (`parametres.moisDepart`, les mois d'avant ne sont plus chargés) plutôt que suppression des données — Raison : réversible et sans risque de perte ; contrepartie : les anciens mois restent dans Firestore et le Sheet. Suppression possible plus tard sur demande.
+- 2026-12-06 — Choix : le net locatif utilise le 3e groupe existant (« Appartement ») des revenus et prélèvements plutôt qu'un nouveau lien loyer ↔ crédit — Raison : la colonne Groupe existe déjà dans l'appli et le Google Sheet, aucun changement du contrat de données ; contrepartie : un loyer et son crédit doivent être rangés dans ce groupe.
 - 2026-12-06 — Choix : base de l'épargne et des enveloppes en % = salaires + résultat net locatif (loyer − crédit − charges) (un net négatif est déduit et affiché comme effort mensuel) plutôt que le total brut des revenus — Raison : « se payer en premier » porte sur l'argent réellement disponible ; un loyer qui rembourse le crédit ne fait que transiter, et un mois sans locataire ne casse pas le plan d'épargne. (À développer, voir ROADMAP.md.)
 - 2026-12-06 — Choix : règles « pas de copie » et « pas de firestore.rules » imposées par un hook Claude Code plutôt que seulement écrites — Raison : le dépôt est public et la règle s'applique même si un fil oublie de lire GESTION.md.
 - 2026-12-06 — Choix : tokens à deux couches (primitives puis rôles `--color-*`) dans le bloc `:root` de `index.html` plutôt qu'un fichier `tokens.css` séparé — Raison : l'appli tient en un seul fichier HTML de styles (règle standards-ui) et un fichier de plus serait une requête et un cache de plus à gérer.
