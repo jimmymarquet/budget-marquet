@@ -4,6 +4,7 @@ Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque parti
 Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée passe de « À faire » à « Fait », cochée et datée.
 
 ## Fait
+- [x] **06/12/2026** : notifications testées par Jimmy sur les deux téléphones, dans les deux sens (dépense de test).
 - [x] **06/12/2026** : nouveau `Code.gs` recollé et redéployé par Jimmy, `alignerBaseSheet` exécuté : Tableau de bord et KPI du Google Sheet sur la même base que l'appli. Le Sheet est réglé en français (formules avec « ; »), le script s'y adapte.
 - [x] **06/12/2026** : hypothèses H1 à H7 du fichier Excel validées. Bug de la cellule AG49 de décembre corrigé dans l'ancien fichier (gardé hors du dépôt).
 - [x] **06/12/2026 (Apps Script)** : Google Sheet aligné sur l'appli v15. Menu « Budget Marquet > Aligner les calculs sur l'appli » (fonction `alignerBaseSheet` de `Code.gs`) : enveloppes en % du Tableau de bord et des KPI calculées sur la base (revenus hors loyer + net locatif) ; taux d'épargne, charges fixes, besoins et envies sans les charges de l'appartement, l'effort locatif comptant en besoin. Nouvelles lignes : Tableau de bord B24:C25 et KPI lignes 34-35 (charges de l'appartement, base des %). Vérifié avec LibreOffice sur un mois type (résultats identiques à l'appli). Relançable sans risque.
@@ -21,7 +22,6 @@ Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée p
 
 ## À faire
 ### Priorité haute
-- [ ] Vérifier sur les deux téléphones que la notification arrive bien à l'autre personne à chaque mise à jour du budget (le test direct de l'Apps Script est impossible depuis le cloud).
 
 ### Qualité du code (refactorisations non faites car plus risquées, à faire par petites étapes vérifiées)
 - [ ] `app.js` : remplacer les ~60 attributs `style="…"` écrits dans le HTML généré par des classes utilitaires dans `index.html` (`.mt-2`, `.text-danger`…).
