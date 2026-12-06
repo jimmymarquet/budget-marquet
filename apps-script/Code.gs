@@ -294,3 +294,97 @@ function testerFichier() {
   var r = lireSheet_();
   console.log('Paramètres : ' + r.parametres.comptes.length + ' comptes, ' + Object.keys(r.mois).length + ' mois, ' + r.mouvements.length + ' mouvements.');
 }
+
+/* ---------- Tableau de bord et KPI : même base de calcul que l'appli (v15) ----------
+ * Les enveloppes en % et les ratios (taux d'épargne, charges fixes, besoins / envies) se calculent sur
+ * « revenus hors loyer + net locatif » = revenus − charges du 3e groupe (« Appartement ») quand ce groupe a des loyers.
+ * Si le net locatif est négatif (effort locatif), il réduit la base et compte en besoin, comme dans l'appli.
+ * À lancer une fois : menu « Budget Marquet » du Google Sheet > « Aligner les calculs sur l'appli ».
+ * On peut le relancer sans risque : le résultat est le même. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Budget Marquet').addItem('Aligner les calculs sur l\'appli', 'alignerBaseSheet').addToUi();
+}
+
+// Prélèvements du mois ramenés au mois (fréquence), avec un critère SUMIFS en plus (ex. ',Pr_Groupe,X').
+function mensuelF_(mois, crit) {
+  return '(' + [['Mensuel', ''], ['Trimestriel', '/3'], ['Semestriel', '/6'], ['Annuel', '/12']].map(function (f) {
+    return 'SUMIFS(Pr_Montant,Pr_Mois,' + mois + ',Pr_Freq,"' + f[0] + '"' + crit + ')' + f[1];
+  }).join('+') + ')';
+}
+var GRP_LOC_ = ',Pr_Groupe,INDEX(L_Groupes,3)';
+function loyersF_(mois) { return 'SUMIFS(Rev_Montant,Rev_Mois,' + mois + ',Rev_Groupe,INDEX(L_Groupes,3))'; }
+// Formules de la base pour un mois : charges locatives, effort locatif, part locative d'une partie ou d'un type.
+function formulesBase_(mois, chargesRef, baseRef) {
+  var loc = function (crit) { return 'IF(' + chargesRef + '=0,0,' + mensuelF_(mois, GRP_LOC_ + crit) + ')'; };
+  return {
+    charges: '=IF(' + loyersF_(mois) + '>0,' + mensuelF_(mois, GRP_LOC_) + ',0)',
+    effort: 'MAX(' + chargesRef + '-' + loyersF_(mois) + ',0)',
+    partie: function (i) { return loc(',Pr_Partie,INDEX(L_Parties,' + i + ')'); },
+    type: function (i) { return loc(',Pr_Type,INDEX(L_Types,' + i + ')'); },
+    ratio: function (num, vide) { return '=IF(' + baseRef + '<=0,' + vide + ',(' + num + ')/' + baseRef + ')'; }
+  };
+}
+// Remplace « SUMIFS(Ep_Pct,…)*ancien » par « SUMIFS(Ep_Pct,…)*nouveau » dans toutes les formules d'un onglet.
+function remplacerBaseEnveloppes_(s, ancien, nouveau) {
+  var rg = s.getDataRange(), f = rg.getFormulas(), n = 0;
+  var re = new RegExp('(SUMIFS\\(Ep_Pct,[^()]*(?:\\([^()]*\\)[^()]*)*\\))\\*' + ancien, 'g');
+  f.forEach(function (ligne, r) { ligne.forEach(function (x, c) {
+    if (!x || x.indexOf('Ep_Pct') < 0) return;
+    var y = x.replace(re, function (m, sumifs, col) { return sumifs + '*' + nouveau(col); });
+    if (y !== x) { rg.getCell(r + 1, c + 1).setFormula(y); n++; }
+  }); });
+  return n;
+}
+function verifierLibelle_(s, a1, attendu) {
+  var v = String(s.getRange(a1).getValue());
+  if (v.indexOf(attendu) < 0) throw new Error('Onglet « ' + s.getName() + ' », case ' + a1 + ' : « ' + attendu + ' » attendu, « ' + v + ' » trouvé. Rien n\'a été modifié.');
+}
+
+function alignerBaseSheet() {
+  var tb = onglet_('Tableau de bord'), kpi = onglet_('KPI');
+  // Garde-fous : le fichier doit avoir la structure v1 (sinon on ne touche à rien).
+  verifierLibelle_(tb, 'B12', 'Revenus'); verifierLibelle_(tb, 'B14', 'Épargne'); verifierLibelle_(tb, 'K35', 'épargne');
+  verifierLibelle_(tb, 'K27', 'Charges fixes'); verifierLibelle_(kpi, 'B7', 'Revenus'); verifierLibelle_(kpi, 'B25', 'épargne');
+  [['B24', 'Charges de l'], ['B25', 'Base des %']].forEach(function (c) {
+    var v = String(tb.getRange(c[0]).getValue());
+    if (v && v.indexOf(c[1]) < 0) throw new Error('Tableau de bord, case ' + c[0] + ' déjà utilisée (« ' + v + ' »). Rien n\'a été modifié.');
+  });
+  if (String(kpi.getRange('B34').getValue()) && String(kpi.getRange('B34').getValue()).indexOf('Charges de l') < 0) throw new Error('KPI, ligne 34 déjà utilisée. Rien n\'a été modifié.');
+
+  // 1) Tableau de bord : C24 = charges de l'appartement, C25 = base des %.
+  var t = formulesBase_('SelMois', '$C$24', '$C$25');
+  tb.getRange('B23:D23').copyTo(tb.getRange('B24:D25'), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  tb.getRange('B24:C25').setValues([['   Charges de l\'appartement', ''], ['   Base des % (revenus hors loyer + net locatif)', '']]);
+  tb.getRange('C24').setFormula(t.charges);
+  tb.getRange('C25').setFormula('=$C$12-$C$24');
+  tb.getRange('D24:D25').clearContent();
+  var nTb = remplacerBaseEnveloppes_(tb, '\\$C\\$12', function () { return '$C$25'; });
+  // Ratios sans les charges de l'appartement ; l'effort locatif compte en besoin.
+  tb.getRange('M12').setFormula(t.ratio('L12-' + t.type(1) + '+' + t.effort, 0));
+  tb.getRange('M13').setFormula(t.ratio('L13-' + t.type(2), 0));
+  tb.getRange('M14').setFormula(t.ratio('L14-' + t.type(3), 0));
+  tb.getRange('L27').setFormula(t.ratio('C17-' + t.partie(2), 0));
+  tb.getRange('L35').setFormula(t.ratio('L14-' + t.type(3), 0));
+
+  // 2) KPI : ligne 34 = charges de l'appartement, ligne 35 = base des %, pour chaque mois (C à N).
+  kpi.getRange('B7:O7').copyTo(kpi.getRange('B34:O35'), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  kpi.getRange('B34:B35').setValues([['Charges de l\'appartement'], ['Base des % (revenus hors loyer + net locatif)']]);
+  'CDEFGHIJKLMN'.split('').forEach(function (L) {
+    var k = formulesBase_(L + '$5', L + '$34', L + '$35');
+    kpi.getRange(L + '34').setFormula(k.charges);
+    kpi.getRange(L + '35').setFormula('=' + L + '7-' + L + '34');
+    kpi.getRange(L + '23').setFormula(k.ratio(L + '19-' + k.type(1) + '+' + k.effort, '""'));
+    kpi.getRange(L + '24').setFormula(k.ratio(L + '20-' + k.type(2), '""'));
+    kpi.getRange(L + '25').setFormula(k.ratio(L + '21-' + k.type(3), '""'));
+    kpi.getRange(L + '26').setFormula(k.ratio(L + '11-' + k.partie(2), '""'));
+  });
+  kpi.getRange('O34').setFormula('=SUM(C34:N34)'); kpi.getRange('O35').setFormula('=SUM(C35:N35)');
+  // Colonne Année : moyenne des ratios des mois remplis.
+  [23, 24, 25, 26].forEach(function (r) { kpi.getRange('O' + r).setFormula('=IFERROR(AVERAGE(C' + r + ':N' + r + '),"")'); });
+  var nKpi = remplacerBaseEnveloppes_(kpi, '([C-N])7\\b', function (col) { return col + '$35'; });
+
+  var msg = 'Calculs alignés sur l\'appli : ' + (nTb + nKpi) + ' formules d\'enveloppes en % passées sur la base (revenus hors loyer + net locatif), ratios mis à jour.';
+  console.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { /* lancé depuis l'éditeur : pas de fenêtre */ }
+  return msg;
+}
