@@ -27,7 +27,7 @@ Règles de travail pour toute personne (ou Claude) qui intervient sur ce dépôt
 
 Le skill du projet `/livrer-version` (`.claude/skills/livrer-version/`) fait ces étapes et les vérifications.
 
-Si `apps-script/Code.gs` change : Jimmy le recolle dans le Google Sheet (Extensions > Apps Script), puis Déployer > Gérer les déploiements > crayon > Nouvelle version. L'URL `/exec` ne change pas.
+Si `apps-script/Code.gs` change : Jimmy le recolle dans le Google Sheet (Extensions > Apps Script), puis Déployer > Gérer les déploiements > crayon > Nouvelle version. L'URL `/exec` ne change pas. Si le Tableau de bord ou les KPI doivent être recalés (structure du fichier), menu du Sheet « Budget Marquet > Aligner les calculs sur l'appli » (fonction `alignerBaseSheet`, relançable).
 
 ## Architecture
 | Fichier | Rôle |
