@@ -11,7 +11,7 @@ Règles de travail pour toute personne (ou Claude) qui intervient sur ce dépôt
 
 ## Règles de travail
 1. **Au début de chaque fil** : lire GESTION.md, ROADMAP.md et DECISIONS.md.
-2. **À la fin de chaque tâche** : mettre à jour ROADMAP.md (fait / en cours / à faire) et DECISIONS.md (une ligne par choix) soi-même, dans le même commit que le travail.
+2. **À la fin de chaque tâche** : mettre à jour ROADMAP.md (fait / en cours / à faire, en cases à cocher `- [x]` / `- [ ]`) et DECISIONS.md (une ligne par choix) soi-même, dans le même commit que le travail.
 3. **Jamais de copie d'un fichier existant** (pas de `app-v2.js`, `index-old.html`, `copie de…`) : on modifie l'original, Git garde l'historique.
 4. **Rien ne doit casser en production** : l'appli sert tous les jours. Tout changement passe par une branche et une pull request, vérifiée avant fusion dans `main`.
 5. **Gratuit uniquement** : rester sur le forfait Firebase Spark (pas de Blaze, pas de Cloud Functions), GitHub Pages, Apps Script.
