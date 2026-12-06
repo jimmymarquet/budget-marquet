@@ -4,6 +4,8 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, setDoc, deleteDoc, writeBatch, query, where, orderBy, limit, getDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { getMessaging, getToken, onMessage, isSupported } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js';
 
+// Numéro de version affiché dans l'en-tête et Réglages (à changer à chaque livraison, voir /livrer-version).
+const APP_VERSION = 15;
 const CFG = self.BUDGET_CONFIG;
 const fbCfg = { ...CFG.firebase };
 // Sur l'hébergement Firebase, la connexion passe par le même domaine que l'appli (plus fiable sur Android).
@@ -68,7 +70,10 @@ function calcData(m){
   // salaires + net locatif (loyers − charges du groupe), jamais sur le loyer brut. Un net négatif réduit la base.
   const gLoc = P().groupes?.[2], loyers = gLoc ? m.revenus.filter(r=>r.groupe===gLoc).reduce((a,r)=>a+(+r.montant||0),0) : 0;
   const chargesLoc = loyers > 0 ? m.prelevements.filter(p=>p.groupe===gLoc).reduce((a,p)=>a+mens(p),0) : 0;
-  const netLoc = loyers - chargesLoc, base = R - chargesLoc;
+  const netLoc = loyers - chargesLoc, base = R - chargesLoc, RHL = R - loyers;
+  // Rubriques sans les charges locatives (affichage du Bilan : le locatif est montré à part, en net).
+  const isLoc = p => loyers > 0 && p.groupe===gLoc;
+  const secHL = [0,0,0]; m.prelevements.forEach(p => { if (!isLoc(p)) secHL[p.partie] += mens(p); });
   const envAmt = e => (+e.montant||0) + (+e.pct||0)*base;
   const E = m.epargne.reduce((a,e)=>a+envAmt(e),0);
   const sec = [0,0,0]; m.prelevements.forEach(p => sec[p.partie] += mens(p));
@@ -81,8 +86,10 @@ function calcData(m){
   m.epargne.forEach(e=>add(e.type,e.compte,envAmt(e)));
   m.prelevements.forEach(p=>add(p.type,p.compte,mens(p)));
   m.repartition.forEach(r=>add(r.type,r.compte,repAmt(r)));
+  // Types (besoin, envie, épargne) pour les ratios du Bilan : sans les charges locatives, l'effort locatif compte en besoin.
+  const byTypeHL = [...byType]; m.prelevements.forEach(p => { if (isLoc(p)) byTypeHL[p.type] -= mens(p); }); if (netLoc < 0) byTypeHL[0] += -netLoc;
   const credits = {}; m.revenus.forEach(r=>{ if (r.compte) credits[r.compte] = (credits[r.compte]||0) + (+r.montant||0); });
-  return { m, R, base, gLoc, loyers, chargesLoc, netLoc, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
+  return { m, R, RHL, secHL, byTypeHL, base, gLoc, loyers, chargesLoc, netLoc, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
 }
 function allLines(c){
   const out = [], parts = P().parties;
@@ -199,6 +206,7 @@ function toast(t){ let el = document.querySelector('.toast'); if (!el) { el = do
 function render(){
   if (!F.user || !F.nom) return;
   $('#mLabel').textContent = mLabel(cur);
+  $('#appVer').textContent = ' · v' + APP_VERSION;
   $('#whoBtn').innerHTML = `<span class="avatar av-${F.nom}">${F.nom[0]}</span>${F.nom}`;
   const s = $('#sync'); s.hidden = false; s.textContent = F.online ? 'Synchronisé' : 'Hors ligne'; s.classList.toggle('off', !F.online);
   document.querySelectorAll('.tab').forEach(t=>t.setAttribute('aria-current', t.dataset.v===view ? 'page' : 'false'));
@@ -280,7 +288,7 @@ function donut(parts, size=112, stroke=16){
 }
 function trend(){
   const keys = []; for (let i=5;i>=0;i--) keys.push(shiftKey(cur,-i));
-  const data = keys.map(k => { const c = calc(k); return c ? {k, R:c.R, D:c.byType[0]+c.byType[1], E:c.byType[2]} : {k}; });
+  const data = keys.map(k => { const c = calc(k); return c ? {k, R:c.RHL, D:c.byTypeHL[0]+c.byTypeHL[1], E:c.byTypeHL[2]} : {k}; });
   const vals = data.flatMap(d=>[d.R,d.D,d.E].filter(x=>x!=null));
   if (vals.length < 3) return '<p class="muted small">Pas encore assez de mois pour afficher une tendance.</p>';
   const W=320,H=150,pl=8,pr=8,pt=12,pb=24, max = Math.ceil(Math.max(...vals)/1000)*1000 || 1000;
@@ -294,19 +302,22 @@ function trend(){
 }
 const logItem = l => { const d = new Date(l.le); return `<div class="item"><span class="avatar av-${esc(l.par)}">${esc((l.par||'?')[0])}</span><div class="sp"><div style="font-size:14px"><b>${esc(l.par)}</b> ${esc(l.texte || (l.action + ' ' + (l.nouveau||'')))}</div><div class="m">${d.toLocaleDateString('fr-FR',{day:'numeric',month:'short'})} à ${d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}${l.mois?' · '+mLabel(l.mois):''}</div></div></div>`; };
 function bilan(){
-  const c = calc(cur), R = c.R || 1, parts = P().parties, obj = P().objectifs || {};
+  const c = calc(cur), R = c.base || 1, parts = P().parties, obj = P().objectifs || {}; // ratios sur la base : jamais le loyer brut
   const flow = [
-    {n:'Épargne & enveloppes', v:c.E, col:'var(--chart-1)'}, {n:parts[0], v:c.sec[0], col:'var(--chart-2)'}, {n:parts[1], v:c.sec[1], col:'var(--chart-3)'},
-    {n:parts[2], v:c.sec[2], col:'var(--chart-4)'}, {n:'Répartition du reste', v:c.RP, col:'var(--chart-5)'} ];
-  const tauxEp = c.byType[2]/R, cibleEp = obj.epargne ?? .2, plafFix = obj.chargesFixes ?? .45;
+    {n:'Épargne & enveloppes', v:c.E, col:'var(--chart-1)'}, {n:parts[0], v:c.secHL[0], col:'var(--chart-2)'}, {n:parts[1], v:c.secHL[1], col:'var(--chart-3)'},
+    {n:parts[2], v:c.secHL[2], col:'var(--chart-4)'}, {n:'Répartition du reste', v:c.RP, col:'var(--chart-5)'} ];
+  // Revenus du Bilan = hors loyers ; le locatif n'apparaît qu'en net (effort si négatif).
+  if (c.netLoc < -0.005) flow.push({n:'Effort locatif', v:-c.netLoc, col:'var(--chart-6)'});
+  const flowTot = (c.RHL + Math.max(c.netLoc, 0)) || 1;
+  const tauxEp = c.byTypeHL[2]/R, cibleEp = obj.epargne ?? .2, plafFix = obj.chargesFixes ?? .45;
   const pctChip = Math.abs(c.pctTot-1) < .0005 ? `<span class="chip c-ok">100 % réparti</span>` : c.pctTot > 1 ? `<span class="chip c-bad">${pct(c.pctTot)} : dépasse 100 %</span>` : `<span class="chip c-warn">${pct(c.pctTot)} réparti</span>`;
   const target = [obj.besoins ?? .5, obj.envies ?? .3, cibleEp];
-  const tb = [0,1,2].map(t => { const v = c.byType[t]/R, d = v-target[t], good = t===2 ? d >= -0.02 : d <= 0.02;
+  const tb = [0,1,2].map(t => { const v = c.byTypeHL[t]/R, d = v-target[t], good = t===2 ? d >= -0.02 : d <= 0.02;
     return `<div><div class="row small"><span class="dot" style="background:${TCOL[t]}"></span><b>${esc(typeName(t))}</b><span class="sp"></span><span class="num"><b>${pct(v)}</b> <span class="muted">· cible ${pct(target[t])}</span></span></div>
       <div class="bar"><i style="width:${Math.min(v,1)*100}%;background:${TCOL[t]}"></i><u style="left:${target[t]*100}%"></u></div>
-      <div class="small ${good?'muted':''}" style="margin-top:3px;${good?'':'color:var(--color-warning)'}">${eur(c.byType[t])} ${good?'':'· '+(d>0?'+':'')+pct(d)+' vs cible'}</div></div>`; }).join('');
+      <div class="small ${good?'muted':''}" style="margin-top:3px;${good?'':'color:var(--color-warning)'}">${eur(c.byTypeHL[t])} ${good?'':'· '+(d>0?'+':'')+pct(d)+' vs cible'}</div></div>`; }).join('');
   const top = allLines(c).filter(l=>l.kind!=='env').sort((a,b)=>b.v-a.v).slice(0,5);
-  const prev = calc(shiftKey(cur,-1)), dRev = prev ? c.R - prev.R : null;
+  const prev = calc(shiftKey(cur,-1)), dRev = prev ? c.RHL - prev.RHL : null;
   const recent = F.journal.slice(0,4);
   const { vis } = visibleBudgets(), gTot = vis.reduce((a,b)=>a+b.solde,0), gNeg = vis.filter(b=>b.solde<-0.005), gVir = vis.reduce((a,b)=>a+b.aVirer,0);
   const GCOL = ['var(--chart-1)','var(--chart-2)','var(--chart-3)','var(--chart-4)','var(--chart-5)','var(--chart-6)','var(--chart-7)','var(--chart-8)'], gC = {};
@@ -318,20 +329,21 @@ function bilan(){
     <div class="small" style="opacity:.85">${vis.length} budget${vis.length>1?'s':''}${gNeg.length?` · <span class="neg">${gNeg.length} en négatif</span>`:''}${gVir>0.005?` · ${eur(gVir)} à virer`:''}</div>
     <div class="flow">${gParts.map(f=>`<i style="width:${f.v/gPos*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
     <div class="legend num">${gParts.concat(gNegC).map(f=>`<div><span class="dot" style="background:${f.col}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.n)}</span><b class="${f.v<-0.005?'neg':''}">${eur(f.v)}</b></div>`).join('')}</div></section>
-  <section class="card hero"><h3>Revenus de ${mLabel(cur)}</h3><div class="big num">${eur(c.R)}</div>
+  <section class="card hero"><h3>Revenus de ${mLabel(cur)}</h3><div class="big num">${eur(c.RHL)}</div>
+    ${c.loyers>0.005?`<div class="small" style="opacity:.85">Hors loyers (${eur(c.loyers)}) · net locatif ${c.netLoc>0.005?'+':''}${eur(c.netLoc)}</div>`:''}
     ${dRev!=null?`<div class="small" style="opacity:.85">${dRev>=0?'+':''}${eur(dRev)} par rapport au mois précédent</div>`:''}
-    <div class="flow">${flow.map(f=>`<i style="width:${f.v/R*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
+    <div class="flow">${flow.map(f=>`<i style="width:${f.v/flowTot*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
     <div class="legend num">${flow.map(f=>`<div><span class="dot" style="background:${f.col}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.n)}</span><b>${eur(f.v)}</b></div>`).join('')}</div></section>
   ${virMoisCard()}
   <div class="kpis">
-    <div class="card kpi"><h3>Taux d'épargne</h3><div class="v num">${pct(tauxEp,1)}</div><div class="s num">${eur(c.byType[2])} mis de côté</div><span class="chip ${tauxEp>=cibleEp?'c-ok':tauxEp>=cibleEp/2?'c-warn':'c-bad'}">${tauxEp>=cibleEp?'Objectif atteint':'Objectif : '+pct(cibleEp)}</span></div>
+    <div class="card kpi"><h3>Taux d'épargne</h3><div class="v num">${pct(tauxEp,1)}</div><div class="s num">${eur(c.byTypeHL[2])} mis de côté</div><span class="chip ${tauxEp>=cibleEp?'c-ok':tauxEp>=cibleEp/2?'c-warn':'c-bad'}">${tauxEp>=cibleEp?'Objectif atteint':'Objectif : '+pct(cibleEp)}</span></div>
     <div class="card kpi"><h3>Reste à répartir</h3><div class="v num" style="${c.reste<0?'color:var(--color-danger)':''}">${eur(c.reste)}</div><div class="s num">${pct(c.reste/R,1)} des revenus</div>${c.reste<0?'<span class="chip c-bad">Budget dépassé</span>':pctChip}</div>
-    <div class="card kpi"><h3>Poids des charges fixes</h3><div class="v num">${pct(c.sec[1]/R)}</div><div class="s num">${eur(c.sec[1])} par mois</div><span class="chip ${c.sec[1]/R<=plafFix?'c-ok':'c-warn'}">${c.sec[1]/R<=plafFix?'Sous le plafond de '+pct(plafFix):'Au-dessus de '+pct(plafFix)}</span></div>
+    <div class="card kpi"><h3>Poids des charges fixes</h3><div class="v num">${pct(c.secHL[1]/R)}</div><div class="s num">${eur(c.secHL[1])} par mois</div><span class="chip ${c.secHL[1]/R<=plafFix?'c-ok':'c-warn'}">${c.secHL[1]/R<=plafFix?'Sous le plafond de '+pct(plafFix):'Au-dessus de '+pct(plafFix)}</span></div>
     ${c.loyers > 0.005 ? `<div class="card kpi"><h3>${c.netLoc < -0.005 ? 'Effort locatif' : 'Net locatif'}</h3><div class="v num ${c.netLoc<-0.005?'text-danger':''}">${eur(c.netLoc)}</div><div class="s num">${eur(c.loyers)} de loyers − ${eur(c.chargesLoc)} de charges</div><span class="chip ${c.netLoc < -0.005 ? 'c-warn' : 'c-ok'}">${c.netLoc < -0.005 ? 'À compléter chaque mois' : 'Le locatif rapporte'}</span></div>` : ''}
     <div class="card kpi"><h3>Provisions annuelles</h3><div class="v num">${eur(c.annuelAnticipe)}</div><div class="s num">soit ${eur(c.sec[2])} à mettre de côté / mois</div></div>
   </div>
   <section class="card"><div class="row" style="margin-bottom:12px"><h2 class="sp">Besoins, envies, épargne</h2><span class="small muted">règle ${Math.round(target[0]*100)}/${Math.round(target[1]*100)}/${Math.round(target[2]*100)}</span></div>
-    <div class="split">${donut([0,1,2].map(t=>({v:c.byType[t],c:TCOL[t]})))}<div class="bars">${tb}</div></div></section>
+    <div class="split">${donut([0,1,2].map(t=>({v:c.byTypeHL[t],c:TCOL[t]})))}<div class="bars">${tb}</div></div></section>
   <section class="card"><h2 style="margin-bottom:8px">Évolution sur 6 mois</h2>${trend()}</section>
   <section class="card"><h2 style="margin-bottom:4px">Les 5 plus gros postes</h2><div class="list">${top.map(i=>`<div class="item"><span class="tag t-${i.type}"></span><div class="sp"><div class="t">${esc(i.nom)}</div><div class="m">${esc(i.sec)}</div></div><div class="a num">${eur(i.v,2)}<small>${pct(i.v/R,1)}</small></div></div>`).join('')}</div></section>
   <section class="card log"><h2 style="margin-bottom:4px">Dernières modifications</h2>${recent.length?`<div class="list">${recent.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Aucune modification pour l\'instant.</p>'}</section>
@@ -395,7 +407,9 @@ function budget(){
   else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
   else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
     body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):(depart() ? 'Budget général (depuis ' + mLabel(depart()) + ')' : 'Budget général (cumul de tous les mois)')}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
+  const nVir = virAFaire().length + virComptes(F.months[cur]?.applique ? F.months[cur] : null).length;
+  const quick = `<div class="quick"><button class="btn btn-lg" id="qDep">− Ajouter une dépense</button><button class="btn btn-lg ghost" id="qVir">⇄ Virements à faire${nVir?` <span class="count">${nVir}</span>`:''}</button></div>`;
+  return `<div class="stack">${quick}<section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):(depart() ? 'Budget général (depuis ' + mLabel(depart()) + ')' : 'Budget général (cumul de tous les mois)')}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
     <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
     ${vueSeg}${vis.length?'<button class="btn on-hero" id="initBud" style="margin-top:10px;width:100%">Saisir les montants actuels de mes comptes</button>':''}</section>
   ${virMoisCard()}
@@ -408,7 +422,7 @@ function budget(){
 
 /* ---------- Conseils d'économies ---------- */
 function conseils(){
-  const c = calc(cur), m = c.m, R = c.R || 1, parts = P().parties;
+  const c = calc(cur), m = c.m, R = c.base || 1, parts = P().parties;
   const lines = m.prelevements.map(p=>({id:p.id, nom:p.nom, v:mens(p), partie:p.partie, sec:parts[p.partie]}));
   const has = re => lines.filter(l => re.test(l.nom) && l.v > 0.005);
   const sum = a => a.reduce((x,l)=>x+l.v,0);
@@ -437,7 +451,7 @@ function conseils(){
   const zero = m.epargne.filter(e=>c.envAmt(e)<0.005 && /urgence|matelas|s[ée]curit/i.test(e.enveloppe));
   if (zero.length) tips.push({lvl:'info', t:'Fonds d\'urgence à zéro', g:{}, l:[], d:`${zero.map(e=>e.enveloppe).join(', ')} ne reçoi${zero.length>1?'vent':'t'} rien ce mois-ci. Un fonds d'urgence évite le découvert au moindre imprévu.`, a:'Programmez un virement automatique le jour de la paie, même de 50 €.'});
   const best = {}; tips.forEach(t=>Object.entries(t.g).forEach(([id,v])=>{ best[id] = Math.max(best[id]||0, v); }));
-  const total = Object.values(best).reduce((a,b)=>a+b,0), tauxNow = c.byType[2]/R, tauxNew = (c.byType[2]+total)/R, envShare = c.byType[1]/R;
+  const total = Object.values(best).reduce((a,b)=>a+b,0), tauxNow = c.byTypeHL[2]/R, tauxNew = (c.byTypeHL[2]+total)/R, envShare = c.byTypeHL[1]/R;
   const order = {fort:0,moyen:1,info:2}; tips.sort((a,b)=>order[a.lvl]-order[b.lvl] || Object.values(b.g).reduce((x,y)=>x+y,0)-Object.values(a.g).reduce((x,y)=>x+y,0));
   const chip = {fort:'<span class="chip c-bad">Priorité</span>', moyen:'<span class="chip c-warn">À étudier</span>', info:'<span class="chip c-ok">Bon réflexe</span>'};
   return `<div class="stack"><section class="card hero"><h3>Économies possibles en ${mLabel(cur)}</h3><div class="big num">≈ ${eur(total)} <span style="font-size:18px;font-weight:600">/ mois</span></div>
@@ -502,7 +516,7 @@ function reglages(){
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 14.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : ${APP_VERSION}.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
@@ -526,6 +540,8 @@ function bindView(){
   v.querySelectorAll('[data-gomois]').forEach(b=>b.onclick=()=>{ cur = b.dataset.gomois; render(); });
   const gb = $('#goBud'); if (gb) gb.onclick = () => { view = 'comptes'; budgetVue = 'general'; render(); window.scrollTo({top:0}); };
   const nbu = $('#newBud'); if (nbu) nbu.onclick = openNewBudget;
+  const qd = $('#qDep'); if (qd) qd.onclick = () => openQuickDep();
+  const qv = $('#qVir'); if (qv) qv.onclick = openQuickVir;
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
   const bq = $('#bq'); if (bq) bq.oninput = () => { budgetQ = bq.value; render(); const n = $('#bq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   const nb = $('#notifBtn'); if (nb) nb.onclick = enableNotifications;
@@ -649,6 +665,55 @@ async function addMvt(b, nom, sens, mt, extra = {}){
   script('mouvement', { mvt:x }); pushSoldes();
   return x;
 }
+/* ---------- Dépense rapide : 1) choisir le budget, 2) montant + qui a payé. Même logique que la fiche d'un budget (addMvt). ---------- */
+let quickMode = 'compte';
+function openQuickDep(again){
+  const { vis } = visibleBudgets();
+  const tile = b => `<button class="tile" data-qb="${esc(b.bid)}"><span class="tag t-${b.type}"></span><span class="sp"><b>${esc(b.nom)}</b><small>${esc(b.compte)}</small></span><b class="num ${b.solde<-0.005?'text-danger':''}">${eur(b.solde,0)}</b></button>`;
+  const grp = (keyFn, labelFn = k=>k, order) => { const g = {}; vis.forEach(b => (g[keyFn(b)] = g[keyFn(b)] || []).push(b));
+    return (order ? order.filter(k=>g[k]) : Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr'))).map(k => `<h3 class="mt-3">${esc(labelFn(k))}</h3><div class="tiles">${g[k].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(tile).join('')}</div>`).join(''); };
+  const body = !vis.length ? '<p class="muted">Aucun budget pour l\'instant.</p>'
+    : quickMode==='compte' ? grp(b=>b.compte) : quickMode==='type' ? grp(b=>String(b.type), k=>typeName(+k), ['0','1','2'])
+    : `<div class="tiles mt-3">${[...vis].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(tile).join('')}</div>`;
+  sheet(`<h2>Ajouter une dépense</h2><p class="muted small mt-1 mb-3">1. Touchez le budget concerné.</p>
+    <div class="seg" role="group" aria-label="Regrouper">${[['compte','Par compte'],['nom','Par nom'],['type','Par type']].map(([k,n])=>`<button type="button" data-qm="${k}" aria-pressed="${quickMode===k}">${n}</button>`).join('')}</div>
+    ${body}<button class="btn ghost btn-lg mt-3" id="qClose">Fermer</button>`, again);
+  document.querySelectorAll('[data-qm]').forEach(x => x.onclick = () => { quickMode = x.dataset.qm; openQuickDep(true); });
+  document.querySelectorAll('[data-qb]').forEach(x => x.onclick = () => openQuickForm(x.dataset.qb));
+  $('#qClose').onclick = closeSheet;
+}
+function openQuickForm(bid){
+  const b = budOf(bid); if (!b) return closeSheet();
+  let pay = '';
+  sheet(`<button class="btn ghost" id="qBack">‹ Changer de budget</button>
+    <h2 class="mt-3">${esc(b.nom)}</h2><p class="muted small mt-1 mb-3">${esc(b.compte)} · reste <b class="num">${eur(b.solde,2)}</b></p>
+    <form id="qf"><div class="field"><label for="q-mt">2. Montant dépensé (€)</label><input id="q-mt" class="input-lg num" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+    <div class="field"><label for="q-nom">Pour quoi ?</label><input id="q-nom" placeholder="Ex. Courses Carrefour" autocomplete="off"></div>
+    <div class="field"><label>Qui a payé ?</label><div class="choices">${[['Compte','Payé depuis '+b.compte],['Jimmy','Jimmy (à lui rembourser)'],['Jennifer','Jennifer (à lui rembourser)']].map(([k,n])=>`<button type="button" class="choice" data-pay="${k}" aria-pressed="false">${esc(n)}</button>`).join('')}</div></div>
+    <button class="btn btn-lg" id="qOk">Enregistrer la dépense</button></form>`, true);
+  setTimeout(() => $('#q-mt')?.focus(), 60);
+  $('#qBack').onclick = () => openQuickDep(true);
+  document.querySelectorAll('[data-pay]').forEach(x => x.onclick = () => { pay = x.dataset.pay; document.querySelectorAll('[data-pay]').forEach(y => y.setAttribute('aria-pressed', y===x)); });
+  $('#qf').onsubmit = async e => { e.preventDefault();
+    const mt = Math.round(Math.abs(numIn($('#q-mt').value))*100)/100, nom = $('#q-nom').value.trim() || 'Dépense';
+    if (!mt) { $('#q-mt').classList.add('neg'); $('#q-mt').focus(); toast('Indiquez le montant.'); return; }
+    if (!pay) { toast('Indiquez qui a payé.'); return; }
+    const extra = pay==='Compte' ? { payePar:'Compte' } : { payePar:pay, statut:'aFaire' };
+    closeSheet(); await addMvt(b, nom, 'Dépense', mt, extra);
+    toast(extra.statut ? 'Dépense enregistrée. Virement à faire : ' + eur(mt,2) + ' à ' + pay + '.' : 'Dépense de ' + eur(mt,2) + ' enregistrée sur ' + b.nom + '.'); };
+}
+// Virements à faire : virements du mois vers les comptes + remboursements, avec « Fait ✓ ».
+function openQuickVir(again){
+  const B = budgets(), pend = virAFaire().sort((a,b)=>a.le-b.le);
+  const remb = pend.map(x => `<div class="item vir" style="cursor:default"><div class="sp"><div class="t">Virer <b class="num">${eur(x.montant,2)}</b> à <b>${esc(x.payePar)}</b></div><div class="m">depuis ${esc(B[x.bid]?.compte || 'le compte du budget')} · ${esc(x.nom)} (${esc(B[x.bid]?.nom || x.ligneNom)})</div></div><button class="btn" data-qvir="${x.id}">Fait ✓</button></div>`).join('');
+  sheet(`<h2>Virements à faire</h2><p class="muted small mt-1 mb-3">Faites chaque virement dans l'appli de la banque.</p>
+    <div class="stack">${virMoisCard() || `<div class="note">Pas de virement de mois pour ${mLabel(cur)}.</div>`}
+    <section class="card"><h2>Remboursements (${pend.length})</h2>${pend.length ? `<div class="list">${remb}</div>` : '<p class="muted small mt-1">Aucun remboursement en attente.</p>'}</section></div>
+    <button class="btn ghost btn-lg mt-3" id="qClose">Fermer</button>`, again);
+  document.querySelectorAll('[data-qvir]').forEach(x => x.onclick = async () => { await setVirement(x.dataset.qvir, true); openQuickVir(true); });
+  $('#qClose').onclick = closeSheet;
+}
+
 function openBudget(bid, again){
   const b = budOf(bid); if (!b) return closeSheet();
   const used = b.allocCur>0 ? b.depCur/b.allocCur : 0;

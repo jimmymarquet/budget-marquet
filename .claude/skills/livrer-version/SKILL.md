@@ -9,7 +9,7 @@ description: Prépare une nouvelle version de l'appli Budget Marquet pour la mis
 2. Mettre N+1 aux 3 endroits, dans les fichiers d'origine :
    - `index.html` : `config.js?v=N+1` et `app.js?v=N+1` ;
    - `firebase-messaging-sw.js` : `const CACHE = 'budget-vN+1'` ;
-   - `app.js` : texte « Version de l'appli : N+1. » (Réglages > Compte).
+   - `app.js` : `const APP_VERSION = N+1;` (affiché dans l'en-tête et dans Réglages > Compte).
 3. Vérifier :
    - `node --check app.js` ne signale rien ;
    - chaque `var(--…)` utilisé dans `index.html` et `app.js` est défini dans le bloc `:root` de `index.html` ;

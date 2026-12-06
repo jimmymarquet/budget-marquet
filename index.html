@@ -158,6 +158,18 @@ h3{font-size:var(--text-xs);font-weight:700;text-transform:uppercase;letter-spac
 .navsteps{display:flex;gap:10px;margin-top:12px}
 .btn{border:0;border-radius:var(--radius-md);padding:12px 16px;font-weight:700;background:var(--color-primary);color:var(--color-on-primary)}
 .btn.ghost{background:var(--color-surface-2);color:var(--color-text)}
+.btn-lg{width:100%;min-height:56px;font-size:var(--text-md);border-radius:var(--radius-lg)}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2)}
+.quick .btn-lg{min-height:64px;padding:var(--space-2)}
+.count{display:inline-block;min-width:22px;padding:0 6px;border-radius:var(--radius-full);background:var(--color-danger);color:var(--color-on-color);font-size:var(--text-xs);line-height:22px}
+.tiles{display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-2)}
+.tile{display:flex;align-items:center;gap:var(--space-3);min-height:56px;padding:var(--space-3);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface);text-align:left}
+.tile small{display:block;color:var(--color-text-muted);font-size:var(--text-xs)}
+.tile:active,.choice:active{background:var(--color-primary-soft)}
+.input-lg{font-size:var(--text-xl)!important;padding:var(--space-3)!important}
+.choices{display:flex;flex-direction:column;gap:var(--space-2)}
+.choice{min-height:48px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);font-weight:600;text-align:left;padding:var(--space-3)}
+.choice[aria-pressed="true"]{border-color:var(--color-primary);background:var(--color-primary-soft);color:var(--color-primary)}
 .btn.on-hero{background:var(--color-hero-btn);color:var(--color-hero-btn-text)}
 .btn.danger{background:transparent;color:var(--color-danger);border:1px solid var(--color-danger)}
 .btn.danger.sure{background:var(--color-danger);color:var(--color-on-color)}
@@ -227,7 +239,7 @@ details.grp .list{padding:0 16px 6px;border-top:1px solid var(--color-border)}
 <div id="login" class="app" hidden></div>
 <div class="app" id="main" hidden>
   <header class="top">
-    <div class="brand">Budget Marquet<small>Jimmy &amp; Jennifer</small></div>
+    <div class="brand">Budget Marquet<small>Jimmy &amp; Jennifer<span id="appVer"></span></small></div>
     <span class="sync" id="sync" hidden>Synchronisé</span>
     <span class="who" id="whoBtn"></span>
   </header>
@@ -249,7 +261,7 @@ details.grp .list{padding:0 16px 6px;border-top:1px solid var(--color-border)}
 </nav></div>
 <div id="layer"></div>
 
-<script src="config.js?v=14"></script>
-<script type="module" src="app.js?v=14"></script>
+<script src="config.js?v=15"></script>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>
