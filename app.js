@@ -70,7 +70,9 @@ function calcData(m){
   // salaires + net locatif (loyers − charges du groupe), jamais sur le loyer brut. Un net négatif réduit la base.
   const gLoc = P().groupes?.[2], loyers = gLoc ? m.revenus.filter(r=>r.groupe===gLoc).reduce((a,r)=>a+(+r.montant||0),0) : 0;
   const chargesLoc = loyers > 0 ? m.prelevements.filter(p=>p.groupe===gLoc).reduce((a,p)=>a+mens(p),0) : 0;
-  const netLoc = loyers - chargesLoc, base = R - chargesLoc;
+  const netLoc = loyers - chargesLoc, base = R - chargesLoc, RHL = R - loyers;
+  // Rubriques sans les charges locatives (affichage du Bilan : le locatif est montré à part, en net).
+  const secHL = [0,0,0]; m.prelevements.forEach(p => { if (!(loyers > 0 && p.groupe===gLoc)) secHL[p.partie] += mens(p); });
   const envAmt = e => (+e.montant||0) + (+e.pct||0)*base;
   const E = m.epargne.reduce((a,e)=>a+envAmt(e),0);
   const sec = [0,0,0]; m.prelevements.forEach(p => sec[p.partie] += mens(p));
@@ -84,7 +86,7 @@ function calcData(m){
   m.prelevements.forEach(p=>add(p.type,p.compte,mens(p)));
   m.repartition.forEach(r=>add(r.type,r.compte,repAmt(r)));
   const credits = {}; m.revenus.forEach(r=>{ if (r.compte) credits[r.compte] = (credits[r.compte]||0) + (+r.montant||0); });
-  return { m, R, base, gLoc, loyers, chargesLoc, netLoc, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
+  return { m, R, RHL, secHL, base, gLoc, loyers, chargesLoc, netLoc, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
 }
 function allLines(c){
   const out = [], parts = P().parties;
@@ -299,8 +301,11 @@ const logItem = l => { const d = new Date(l.le); return `<div class="item"><span
 function bilan(){
   const c = calc(cur), R = c.R || 1, parts = P().parties, obj = P().objectifs || {};
   const flow = [
-    {n:'Épargne & enveloppes', v:c.E, col:'var(--chart-1)'}, {n:parts[0], v:c.sec[0], col:'var(--chart-2)'}, {n:parts[1], v:c.sec[1], col:'var(--chart-3)'},
-    {n:parts[2], v:c.sec[2], col:'var(--chart-4)'}, {n:'Répartition du reste', v:c.RP, col:'var(--chart-5)'} ];
+    {n:'Épargne & enveloppes', v:c.E, col:'var(--chart-1)'}, {n:parts[0], v:c.secHL[0], col:'var(--chart-2)'}, {n:parts[1], v:c.secHL[1], col:'var(--chart-3)'},
+    {n:parts[2], v:c.secHL[2], col:'var(--chart-4)'}, {n:'Répartition du reste', v:c.RP, col:'var(--chart-5)'} ];
+  // Revenus du Bilan = hors loyers ; le locatif n'apparaît qu'en net (effort si négatif).
+  if (c.netLoc < -0.005) flow.push({n:'Effort locatif', v:-c.netLoc, col:'var(--chart-6)'});
+  const flowTot = (c.RHL + Math.max(c.netLoc, 0)) || 1;
   const tauxEp = c.byType[2]/R, cibleEp = obj.epargne ?? .2, plafFix = obj.chargesFixes ?? .45;
   const pctChip = Math.abs(c.pctTot-1) < .0005 ? `<span class="chip c-ok">100 % réparti</span>` : c.pctTot > 1 ? `<span class="chip c-bad">${pct(c.pctTot)} : dépasse 100 %</span>` : `<span class="chip c-warn">${pct(c.pctTot)} réparti</span>`;
   const target = [obj.besoins ?? .5, obj.envies ?? .3, cibleEp];
@@ -309,7 +314,7 @@ function bilan(){
       <div class="bar"><i style="width:${Math.min(v,1)*100}%;background:${TCOL[t]}"></i><u style="left:${target[t]*100}%"></u></div>
       <div class="small ${good?'muted':''}" style="margin-top:3px;${good?'':'color:var(--color-warning)'}">${eur(c.byType[t])} ${good?'':'· '+(d>0?'+':'')+pct(d)+' vs cible'}</div></div>`; }).join('');
   const top = allLines(c).filter(l=>l.kind!=='env').sort((a,b)=>b.v-a.v).slice(0,5);
-  const prev = calc(shiftKey(cur,-1)), dRev = prev ? c.R - prev.R : null;
+  const prev = calc(shiftKey(cur,-1)), dRev = prev ? c.RHL - prev.RHL : null;
   const recent = F.journal.slice(0,4);
   const { vis } = visibleBudgets(), gTot = vis.reduce((a,b)=>a+b.solde,0), gNeg = vis.filter(b=>b.solde<-0.005), gVir = vis.reduce((a,b)=>a+b.aVirer,0);
   const GCOL = ['var(--chart-1)','var(--chart-2)','var(--chart-3)','var(--chart-4)','var(--chart-5)','var(--chart-6)','var(--chart-7)','var(--chart-8)'], gC = {};
@@ -321,9 +326,10 @@ function bilan(){
     <div class="small" style="opacity:.85">${vis.length} budget${vis.length>1?'s':''}${gNeg.length?` · <span class="neg">${gNeg.length} en négatif</span>`:''}${gVir>0.005?` · ${eur(gVir)} à virer`:''}</div>
     <div class="flow">${gParts.map(f=>`<i style="width:${f.v/gPos*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
     <div class="legend num">${gParts.concat(gNegC).map(f=>`<div><span class="dot" style="background:${f.col}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.n)}</span><b class="${f.v<-0.005?'neg':''}">${eur(f.v)}</b></div>`).join('')}</div></section>
-  <section class="card hero"><h3>Revenus de ${mLabel(cur)}</h3><div class="big num">${eur(c.R)}</div>
+  <section class="card hero"><h3>Revenus de ${mLabel(cur)}</h3><div class="big num">${eur(c.RHL)}</div>
+    ${c.loyers>0.005?`<div class="small" style="opacity:.85">Hors loyers (${eur(c.loyers)}) · net locatif ${c.netLoc>0.005?'+':''}${eur(c.netLoc)}</div>`:''}
     ${dRev!=null?`<div class="small" style="opacity:.85">${dRev>=0?'+':''}${eur(dRev)} par rapport au mois précédent</div>`:''}
-    <div class="flow">${flow.map(f=>`<i style="width:${f.v/R*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
+    <div class="flow">${flow.map(f=>`<i style="width:${f.v/flowTot*100}%;background:${f.col}" title="${esc(f.n)}"></i>`).join('')}</div>
     <div class="legend num">${flow.map(f=>`<div><span class="dot" style="background:${f.col}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.n)}</span><b>${eur(f.v)}</b></div>`).join('')}</div></section>
   ${virMoisCard()}
   <div class="kpis">

@@ -3,7 +3,7 @@
 Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque partie.
 
 ## Fait
-- **06/12/2026 (v15)** : numéro de version affiché dans l'en-tête (« Jimmy & Jennifer · v15 »), une seule source `APP_VERSION` dans `app.js`.
+- **06/12/2026 (v15)** : numéro de version affiché dans l'en-tête (« Jimmy & Jennifer · v15 »), une seule source `APP_VERSION` dans `app.js`. Bilan : « Revenus du mois » hors loyers ; les charges du groupe Appartement sortent des rubriques et seul l'effort locatif (net négatif) apparaît dans la répartition.
 - **06/12/2026 (v14)** : net locatif (loyers − charges du 3e groupe « Appartement ») ; les enveloppes en % se calculent sur revenus hors loyers + net locatif ; carte « Effort locatif » / « Net locatif » dans le Bilan et détail dans Mon mois > Revenus. Point de départ dans Réglages (« Débuter avec l'appli ») : les mois d'avant restent dans Firestore mais ne comptent plus, réversible. Bouton « Saisir les montants actuels » lisible en thème sombre. Testé aux émulateurs (clair et sombre).
 - **06/12/2026 (v13)** : bonnes pratiques du projet. GESTION.md, ROADMAP.md, DECISIONS.md et CLAUDE.md ; design tokens réorganisés en primitives + rôles (standards-ui), couleurs en dur de `app.js` remplacées par des tokens, bloc du thème sombre en double retiré ; hook anti-copie et skill `/livrer-version`. Vérifié aux émulateurs : 30 écrans identiques avant / après (clair et sombre).
 - **28/11/2026 (v12)** : Mon mois en 7 étapes avec Récapitulatif ; virements par compte dans Budget, Bilan et Mon mois ; carte « Solde du budget général » en haut du Bilan ; bouton ± et montants négatifs en rouge ; « + Ajouter un budget » depuis l'onglet Budget ; mise à jour de l'appli sans cache périmé.
@@ -35,6 +35,7 @@ Outillage Claude Code (recommandations du skill claude-code-setup, non installé
 - Hook **après modification** : lancer `node --check app.js` et la vérification des tokens automatiquement.
 
 Fonctionnalités
+- Bilan : décider si les ratios (taux d'épargne, poids des charges fixes, 50/30/20) doivent eux aussi se calculer hors loyers et hors charges locatives. Aujourd'hui ils utilisent encore le total des revenus.
 - **Google Sheet : même base d'épargne que l'appli.** Le tableau de bord Excel calcule encore les enveloppes en % sur le total des revenus : remplacer par revenus − charges du groupe « Appartement » quand ce groupe a des loyers (formule à modifier dans le Sheet, la colonne Groupe est déjà remplie par l'appli).
 - **Point de départ, suppression définitive** (si Jimmy le demande) : effacer les mois archivés dans Firestore et le Google Sheet, avec confirmation.
 - Retour Excel → appli (déclencheur Apps Script qui relit les modifications faites à la main dans le Sheet).
