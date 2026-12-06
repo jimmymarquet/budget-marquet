@@ -82,6 +82,29 @@ function verifier_(idToken) {
 }
 
 /* ---------- Outils fichier ---------- */
+/* ---------- Formules et réglage régional du fichier ----------
+ * Un Google Sheet réglé en français attend « ; » entre les arguments (et « \ » entre les colonnes d'un tableau {…}),
+ * et Apps Script lit et écrit les formules dans ce réglage. Les formules du script sont écrites avec « , » :
+ * loc_ les convertit si le fichier utilise « ; » (repéré sur une formule existante du Tableau de bord). */
+var SEP_ = null;
+function sep_() {
+  if (SEP_) return SEP_;
+  try { var f = ss_().getSheetByName('Tableau de bord').getRange('C12').getFormula(); if (f) SEP_ = f.indexOf(';') >= 0 ? ';' : ','; } catch (e) {}
+  if (!SEP_) SEP_ = /^(en|ja|zh|ko|he|th)/.test(ss_().getSpreadsheetLocale()) ? ',' : ';';
+  return SEP_;
+}
+function loc_(f) {
+  if (sep_() === ',') return f;
+  var out = '', q = false, acc = 0;
+  for (var i = 0; i < f.length; i++) {
+    var ch = f.charAt(i);
+    if (ch === '"') q = !q;
+    if (!q && ch === '{') acc++;
+    if (!q && ch === '}') acc--;
+    out += (!q && ch === ',') ? (acc > 0 ? '\\' : ';') : ch;
+  }
+  return out;
+}
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
 function onglet_(nom) { var s = ss_().getSheetByName(nom); if (!s) throw new Error('Onglet introuvable : ' + nom); return s; }
 function moisDate_(k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, 1); }
@@ -115,7 +138,7 @@ function ajouter_(s, rows, formules) {
   if (!rows.length) return;
   var start = s.getLastRow() + 1;
   s.getRange(start, 1, rows.length, rows[0].length).setValues(rows);
-  (formules || []).forEach(function (f) { s.getRange(start, f[0], rows.length, 1).setFormula(f[1]); });
+  (formules || []).forEach(function (f) { s.getRange(start, f[0], rows.length, 1).setFormula(loc_(f[1])); });
 }
 function journal_(rows) {
   if (!rows.length) return;
@@ -327,7 +350,7 @@ function formulesBase_(mois, chargesRef, baseRef) {
 // Remplace « SUMIFS(Ep_Pct,…)*ancien » par « SUMIFS(Ep_Pct,…)*nouveau » dans toutes les formules d'un onglet.
 function remplacerBaseEnveloppes_(s, ancien, nouveau) {
   var rg = s.getDataRange(), f = rg.getFormulas(), n = 0;
-  var re = new RegExp('(SUMIFS\\(Ep_Pct,[^()]*(?:\\([^()]*\\)[^()]*)*\\))\\*' + ancien, 'g');
+  var re = new RegExp('(SUMIFS\\(Ep_Pct[,;][^()]*(?:\\([^()]*\\)[^()]*)*\\))\\*' + ancien, 'g');
   f.forEach(function (ligne, r) { ligne.forEach(function (x, c) {
     if (!x || x.indexOf('Ep_Pct') < 0) return;
     var y = x.replace(re, function (m, sumifs, col) { return sumifs + '*' + nouveau(col); });
@@ -355,36 +378,49 @@ function alignerBaseSheet() {
   var t = formulesBase_('SelMois', '$C$24', '$C$25');
   tb.getRange('B23:D23').copyTo(tb.getRange('B24:D25'), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
   tb.getRange('B24:C25').setValues([['   Charges de l\'appartement', ''], ['   Base des % (revenus hors loyer + net locatif)', '']]);
-  tb.getRange('C24').setFormula(t.charges);
-  tb.getRange('C25').setFormula('=$C$12-$C$24');
+  tb.getRange('C24').setFormula(loc_(t.charges));
+  tb.getRange('C25').setFormula(loc_('=$C$12-$C$24'));
   tb.getRange('D24:D25').clearContent();
   var nTb = remplacerBaseEnveloppes_(tb, '\\$C\\$12', function () { return '$C$25'; });
   // Ratios sans les charges de l'appartement ; l'effort locatif compte en besoin.
-  tb.getRange('M12').setFormula(t.ratio('L12-' + t.type(1) + '+' + t.effort, 0));
-  tb.getRange('M13').setFormula(t.ratio('L13-' + t.type(2), 0));
-  tb.getRange('M14').setFormula(t.ratio('L14-' + t.type(3), 0));
-  tb.getRange('L27').setFormula(t.ratio('C17-' + t.partie(2), 0));
-  tb.getRange('L35').setFormula(t.ratio('L14-' + t.type(3), 0));
+  tb.getRange('M12').setFormula(loc_(t.ratio('L12-' + t.type(1) + '+' + t.effort, 0)));
+  tb.getRange('M13').setFormula(loc_(t.ratio('L13-' + t.type(2), 0)));
+  tb.getRange('M14').setFormula(loc_(t.ratio('L14-' + t.type(3), 0)));
+  tb.getRange('L27').setFormula(loc_(t.ratio('C17-' + t.partie(2), 0)));
+  tb.getRange('L35').setFormula(loc_(t.ratio('L14-' + t.type(3), 0)));
 
   // 2) KPI : ligne 34 = charges de l'appartement, ligne 35 = base des %, pour chaque mois (C à N).
   kpi.getRange('B7:O7').copyTo(kpi.getRange('B34:O35'), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
   kpi.getRange('B34:B35').setValues([['Charges de l\'appartement'], ['Base des % (revenus hors loyer + net locatif)']]);
   'CDEFGHIJKLMN'.split('').forEach(function (L) {
     var k = formulesBase_(L + '$5', L + '$34', L + '$35');
-    kpi.getRange(L + '34').setFormula(k.charges);
-    kpi.getRange(L + '35').setFormula('=' + L + '7-' + L + '34');
-    kpi.getRange(L + '23').setFormula(k.ratio(L + '19-' + k.type(1) + '+' + k.effort, '""'));
-    kpi.getRange(L + '24').setFormula(k.ratio(L + '20-' + k.type(2), '""'));
-    kpi.getRange(L + '25').setFormula(k.ratio(L + '21-' + k.type(3), '""'));
-    kpi.getRange(L + '26').setFormula(k.ratio(L + '11-' + k.partie(2), '""'));
+    kpi.getRange(L + '34').setFormula(loc_(k.charges));
+    kpi.getRange(L + '35').setFormula(loc_('=' + L + '7-' + L + '34'));
+    kpi.getRange(L + '23').setFormula(loc_(k.ratio(L + '19-' + k.type(1) + '+' + k.effort, '""')));
+    kpi.getRange(L + '24').setFormula(loc_(k.ratio(L + '20-' + k.type(2), '""')));
+    kpi.getRange(L + '25').setFormula(loc_(k.ratio(L + '21-' + k.type(3), '""')));
+    kpi.getRange(L + '26').setFormula(loc_(k.ratio(L + '11-' + k.partie(2), '""')));
   });
-  kpi.getRange('O34').setFormula('=SUM(C34:N34)'); kpi.getRange('O35').setFormula('=SUM(C35:N35)');
+  kpi.getRange('O34').setFormula(loc_('=SUM(C34:N34)')); kpi.getRange('O35').setFormula(loc_('=SUM(C35:N35)'));
   // Colonne Année : moyenne des ratios des mois remplis.
-  [23, 24, 25, 26].forEach(function (r) { kpi.getRange('O' + r).setFormula('=IFERROR(AVERAGE(C' + r + ':N' + r + '),"")'); });
+  [23, 24, 25, 26].forEach(function (r) { kpi.getRange('O' + r).setFormula(loc_('=IFERROR(AVERAGE(C' + r + ':N' + r + '),"")')); });
   var nKpi = remplacerBaseEnveloppes_(kpi, '([C-N])7\\b', function (col) { return col + '$35'; });
 
-  var msg = 'Calculs alignés sur l\'appli : ' + (nTb + nKpi) + ' formules d\'enveloppes en % passées sur la base (revenus hors loyer + net locatif), ratios mis à jour.';
+  // 3) Colonnes « Réel constaté € » et « Reste du budget € » des lignes déjà envoyées : réécrites au bon format régional.
+  var nReel = 0;
+  [['Épargne', [[8, FORMULE_REEL]]], ['Prélèvements', [[11, FORMULE_REEL], [12, FORMULE_RESTE]]], ['Répartition', [[7, FORMULE_REEL]]]].forEach(function (o) {
+    var s = onglet_(o[0]), last = s.getLastRow(); if (last < 2) return;
+    o[1].forEach(function (f) { s.getRange(2, f[0], last - 1, 1).setFormula(loc_(f[1])); nReel += last - 1; });
+  });
+
+  // Bilan : formules d'enveloppes déjà sur la base / restées sur l'ancien calcul (total des revenus).
+  var compte = function (s, re) { var n = 0; s.getDataRange().getFormulas().forEach(function (l) { l.forEach(function (x) { if (re.test(x)) n++; }); }); return n; };
+  var ok = compte(tb, /Ep_Pct[^*]*\)\*\$C\$25/) + compte(kpi, /Ep_Pct[^*]*\)\*[C-N]\$35/);
+  var reste = compte(tb, /Ep_Pct[^*]*\)\*\$C\$12/) + compte(kpi, /Ep_Pct[^*]*\)\*[C-N]7\b/);
+  var msg = 'Calculs alignés sur l\'appli : ' + ok + ' formules d\'enveloppes en % sur la base (revenus hors loyer + net locatif), dont ' + (nTb + nKpi) +
+    ' modifiées maintenant ; ' + reste + ' encore sur l\'ancien calcul. Ratios mis à jour, ' + nReel + ' cases « Réel constaté » remises en état.';
   console.log(msg);
-  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { /* lancé depuis l'éditeur : pas de fenêtre */ }
+  // Petit message en bas à droite du Sheet : contrairement à une fenêtre, il ne bloque pas le script.
+  ss_().toast(msg, 'Budget Marquet', 15);
   return msg;
 }
