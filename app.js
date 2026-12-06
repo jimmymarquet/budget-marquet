@@ -407,7 +407,9 @@ function budget(){
   else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
   else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
     body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):(depart() ? 'Budget général (depuis ' + mLabel(depart()) + ')' : 'Budget général (cumul de tous les mois)')}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
+  const nVir = virAFaire().length + virComptes(F.months[cur]?.applique ? F.months[cur] : null).length;
+  const quick = `<div class="quick"><button class="btn btn-lg" id="qDep">− Ajouter une dépense</button><button class="btn btn-lg ghost" id="qVir">⇄ Virements à faire${nVir?` <span class="count">${nVir}</span>`:''}</button></div>`;
+  return `<div class="stack">${quick}<section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):(depart() ? 'Budget général (depuis ' + mLabel(depart()) + ')' : 'Budget général (cumul de tous les mois)')}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
     <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
     ${vueSeg}${vis.length?'<button class="btn on-hero" id="initBud" style="margin-top:10px;width:100%">Saisir les montants actuels de mes comptes</button>':''}</section>
   ${virMoisCard()}
@@ -538,6 +540,8 @@ function bindView(){
   v.querySelectorAll('[data-gomois]').forEach(b=>b.onclick=()=>{ cur = b.dataset.gomois; render(); });
   const gb = $('#goBud'); if (gb) gb.onclick = () => { view = 'comptes'; budgetVue = 'general'; render(); window.scrollTo({top:0}); };
   const nbu = $('#newBud'); if (nbu) nbu.onclick = openNewBudget;
+  const qd = $('#qDep'); if (qd) qd.onclick = () => openQuickDep();
+  const qv = $('#qVir'); if (qv) qv.onclick = openQuickVir;
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
   const bq = $('#bq'); if (bq) bq.oninput = () => { budgetQ = bq.value; render(); const n = $('#bq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   const nb = $('#notifBtn'); if (nb) nb.onclick = enableNotifications;
@@ -661,6 +665,55 @@ async function addMvt(b, nom, sens, mt, extra = {}){
   script('mouvement', { mvt:x }); pushSoldes();
   return x;
 }
+/* ---------- Dépense rapide : 1) choisir le budget, 2) montant + qui a payé. Même logique que la fiche d'un budget (addMvt). ---------- */
+let quickMode = 'compte';
+function openQuickDep(again){
+  const { vis } = visibleBudgets();
+  const tile = b => `<button class="tile" data-qb="${esc(b.bid)}"><span class="tag t-${b.type}"></span><span class="sp"><b>${esc(b.nom)}</b><small>${esc(b.compte)}</small></span><b class="num ${b.solde<-0.005?'text-danger':''}">${eur(b.solde,0)}</b></button>`;
+  const grp = (keyFn, labelFn = k=>k, order) => { const g = {}; vis.forEach(b => (g[keyFn(b)] = g[keyFn(b)] || []).push(b));
+    return (order ? order.filter(k=>g[k]) : Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr'))).map(k => `<h3 class="mt-3">${esc(labelFn(k))}</h3><div class="tiles">${g[k].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(tile).join('')}</div>`).join(''); };
+  const body = !vis.length ? '<p class="muted">Aucun budget pour l\'instant.</p>'
+    : quickMode==='compte' ? grp(b=>b.compte) : quickMode==='type' ? grp(b=>String(b.type), k=>typeName(+k), ['0','1','2'])
+    : `<div class="tiles mt-3">${[...vis].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(tile).join('')}</div>`;
+  sheet(`<h2>Ajouter une dépense</h2><p class="muted small mt-1 mb-3">1. Touchez le budget concerné.</p>
+    <div class="seg" role="group" aria-label="Regrouper">${[['compte','Par compte'],['nom','Par nom'],['type','Par type']].map(([k,n])=>`<button type="button" data-qm="${k}" aria-pressed="${quickMode===k}">${n}</button>`).join('')}</div>
+    ${body}<button class="btn ghost btn-lg mt-3" id="qClose">Fermer</button>`, again);
+  document.querySelectorAll('[data-qm]').forEach(x => x.onclick = () => { quickMode = x.dataset.qm; openQuickDep(true); });
+  document.querySelectorAll('[data-qb]').forEach(x => x.onclick = () => openQuickForm(x.dataset.qb));
+  $('#qClose').onclick = closeSheet;
+}
+function openQuickForm(bid){
+  const b = budOf(bid); if (!b) return closeSheet();
+  let pay = '';
+  sheet(`<button class="btn ghost" id="qBack">‹ Changer de budget</button>
+    <h2 class="mt-3">${esc(b.nom)}</h2><p class="muted small mt-1 mb-3">${esc(b.compte)} · reste <b class="num">${eur(b.solde,2)}</b></p>
+    <form id="qf"><div class="field"><label for="q-mt">2. Montant dépensé (€)</label><input id="q-mt" class="input-lg num" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+    <div class="field"><label for="q-nom">Pour quoi ?</label><input id="q-nom" placeholder="Ex. Courses Carrefour" autocomplete="off"></div>
+    <div class="field"><label>Qui a payé ?</label><div class="choices">${[['Compte','Payé depuis '+b.compte],['Jimmy','Jimmy (à lui rembourser)'],['Jennifer','Jennifer (à lui rembourser)']].map(([k,n])=>`<button type="button" class="choice" data-pay="${k}" aria-pressed="false">${esc(n)}</button>`).join('')}</div></div>
+    <button class="btn btn-lg" id="qOk">Enregistrer la dépense</button></form>`, true);
+  setTimeout(() => $('#q-mt')?.focus(), 60);
+  $('#qBack').onclick = () => openQuickDep(true);
+  document.querySelectorAll('[data-pay]').forEach(x => x.onclick = () => { pay = x.dataset.pay; document.querySelectorAll('[data-pay]').forEach(y => y.setAttribute('aria-pressed', y===x)); });
+  $('#qf').onsubmit = async e => { e.preventDefault();
+    const mt = Math.round(Math.abs(numIn($('#q-mt').value))*100)/100, nom = $('#q-nom').value.trim() || 'Dépense';
+    if (!mt) { $('#q-mt').classList.add('neg'); $('#q-mt').focus(); toast('Indiquez le montant.'); return; }
+    if (!pay) { toast('Indiquez qui a payé.'); return; }
+    const extra = pay==='Compte' ? { payePar:'Compte' } : { payePar:pay, statut:'aFaire' };
+    closeSheet(); await addMvt(b, nom, 'Dépense', mt, extra);
+    toast(extra.statut ? 'Dépense enregistrée. Virement à faire : ' + eur(mt,2) + ' à ' + pay + '.' : 'Dépense de ' + eur(mt,2) + ' enregistrée sur ' + b.nom + '.'); };
+}
+// Virements à faire : virements du mois vers les comptes + remboursements, avec « Fait ✓ ».
+function openQuickVir(again){
+  const B = budgets(), pend = virAFaire().sort((a,b)=>a.le-b.le);
+  const remb = pend.map(x => `<div class="item vir" style="cursor:default"><div class="sp"><div class="t">Virer <b class="num">${eur(x.montant,2)}</b> à <b>${esc(x.payePar)}</b></div><div class="m">depuis ${esc(B[x.bid]?.compte || 'le compte du budget')} · ${esc(x.nom)} (${esc(B[x.bid]?.nom || x.ligneNom)})</div></div><button class="btn" data-qvir="${x.id}">Fait ✓</button></div>`).join('');
+  sheet(`<h2>Virements à faire</h2><p class="muted small mt-1 mb-3">Faites chaque virement dans l'appli de la banque.</p>
+    <div class="stack">${virMoisCard() || `<div class="note">Pas de virement de mois pour ${mLabel(cur)}.</div>`}
+    <section class="card"><h2>Remboursements (${pend.length})</h2>${pend.length ? `<div class="list">${remb}</div>` : '<p class="muted small mt-1">Aucun remboursement en attente.</p>'}</section></div>
+    <button class="btn ghost btn-lg mt-3" id="qClose">Fermer</button>`, again);
+  document.querySelectorAll('[data-qvir]').forEach(x => x.onclick = async () => { await setVirement(x.dataset.qvir, true); openQuickVir(true); });
+  $('#qClose').onclick = closeSheet;
+}
+
 function openBudget(bid, again){
   const b = budOf(bid); if (!b) return closeSheet();
   const used = b.allocCur>0 ? b.depCur/b.allocCur : 0;
