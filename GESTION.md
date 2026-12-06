@@ -20,10 +20,12 @@ Règles de travail pour toute personne (ou Claude) qui intervient sur ce dépôt
 8. **Expliquer simplement** à Jimmy toute action qu'il doit faire lui-même (console Firebase, Apps Script, GitHub), pas à pas.
 
 ## Livrer une nouvelle version de l'appli
-À chaque changement de `index.html`, `app.js` ou `config.js` :
-- augmenter le numéro `?v=N` des deux balises `<script>` en bas de `index.html` ;
-- mettre la même valeur dans `const CACHE = 'budget-vN'` de `firebase-messaging-sw.js` ;
-- sinon les téléphones peuvent garder l'ancienne version en cache.
+À chaque changement de `index.html`, `app.js` ou `config.js` (sinon les téléphones peuvent garder l'ancienne version en cache), passer de N à N+1 :
+- `?v=N` des deux balises `<script>` en bas de `index.html` ;
+- `const CACHE = 'budget-vN'` dans `firebase-messaging-sw.js` ;
+- « Version de l'appli : N. » dans `app.js` (Réglages > Compte).
+
+Le skill du projet `/livrer-version` (`.claude/skills/livrer-version/`) fait ces étapes et les vérifications.
 
 Si `apps-script/Code.gs` change : Jimmy le recolle dans le Google Sheet (Extensions > Apps Script), puis Déployer > Gérer les déploiements > crayon > Nouvelle version. L'URL `/exec` ne change pas.
 
@@ -42,9 +44,16 @@ Données Firestore (sous `foyers/marquet`) : `parametres` (dans le document), `m
 
 Contrat avec le Google Sheet : noms d'onglets et de colonnes figés. Les listes Parties, Types et Groupes des Paramètres sont repérées **par leur position** : ne jamais les réordonner.
 
+## Automatisations Claude Code (dans `.claude/`)
+- **Hook `protege-depot`** : bloque la création d'une copie de fichier (`*-copie*`, `*-old*`, `*-v2*`…) et d'un vrai `firestore.rules`.
+- **Skill `/livrer-version`** : numéro de version, cache, vérifications, mise à jour de ROADMAP et DECISIONS.
+- Autres recommandations, à installer plus tard si besoin : voir « Outillage » dans ROADMAP.md.
+
 ## Styles (standards-ui)
 - Toutes les couleurs, polices, tailles, rayons et ombres passent par les tokens du bloc `:root` de `index.html`. Pas de deuxième fichier de tokens.
-- Deux couches : primitives (palette brute, `--green-700`…) puis rôles (`--color-primary`, `--color-text`…). Les composants et `app.js` n'utilisent que les rôles.
+- Deux couches : primitives (palette brute, `--green-700`, `--neutral-50`…) puis rôles (`--color-primary`, `--color-text`, `--chart-1`…). Les composants et `app.js` n'utilisent que les rôles.
+- Échelles : `--text-2xs` à `--text-xl`, `--space-1` à `--space-6`, `--radius-sm` à `--radius-full`, `--shadow-md`.
+- Thème sombre : seuls les rôles changent, dans le bloc `@media (prefers-color-scheme: dark)`.
 - Composants communs déjà définis : `.card`, `.btn` (`.ghost`, `.danger`), `.field`, `.item`/`.list`, `.chip`, `.pill`, `.seg`, `.note`, `.toast`, `.sheet`, `.tabs`. Les réutiliser avant d'en créer.
 
 ## Tester sans toucher aux vraies données

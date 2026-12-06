@@ -3,7 +3,7 @@
 Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque partie.
 
 ## Fait
-- **06/12/2026** : bonnes pratiques du projet. GESTION.md, ROADMAP.md, DECISIONS.md et CLAUDE.md ; design tokens réorganisés en primitives + rôles (standards-ui), sans changement visible.
+- **06/12/2026 (v13)** : bonnes pratiques du projet. GESTION.md, ROADMAP.md, DECISIONS.md et CLAUDE.md ; design tokens réorganisés en primitives + rôles (standards-ui), couleurs en dur de `app.js` remplacées par des tokens, bloc du thème sombre en double retiré ; hook anti-copie et skill `/livrer-version`. Vérifié aux émulateurs : 30 écrans identiques avant / après (clair et sombre).
 - **28/11/2026 (v12)** : Mon mois en 7 étapes avec Récapitulatif ; virements par compte dans Budget, Bilan et Mon mois ; carte « Solde du budget général » en haut du Bilan ; bouton ± et montants négatifs en rouge ; « + Ajouter un budget » depuis l'onglet Budget ; mise à jour de l'appli sans cache périmé.
 - **28/11/2026** : onglet Virements (dépense payée par Jimmy ou Jennifer, statut « à faire » puis « fait ») ; vue Budget général / mois ; saisie groupée des montants actuels.
 - **28/11/2026** : refonte de Budget en enveloppes à solde cumulé ; Mon mois devient la configuration du mois, appliquée aux budgets par « Commencer la budgétisation » / « Mettre à jour le budget ».
@@ -21,12 +21,21 @@ Priorité haute
 
 Qualité du code (refactorisations non faites car plus risquées, à faire par petites étapes vérifiées)
 - `app.js` : remplacer les ~60 attributs `style="…"` écrits dans le HTML généré par des classes utilitaires dans `index.html` (`.mt-2`, `.text-danger`…).
+- `app.js` : quelques tailles de texte en dur dans le HTML généré (14 à 20 px) à passer sur `--text-*`.
 - `index.html` : passer les marges et espacements internes (`padding`, `gap`, `margin`) sur l'échelle `--space-*`, et les tailles de texte restantes (10,5 / 11,5 / 17 / 19 / 22 / 25 px) sur l'échelle `--text-*`, en acceptant de petits arrondis.
 - `app.js` (843 lignes, un seul fichier) : le découper en modules (`calculs.js`, `vues/*.js`, `firestore.js`) une fois des tests en place.
 - Ajouter des tests automatiques des calculs (reste à répartir, répartition ≤ 100 %, soldes cumulés, virements) avec les émulateurs Firebase.
 - Ajouter une vérification automatique sur GitHub (Actions) à chaque pull request : syntaxe JS, tokens CSS tous définis, pas d'adresse e-mail ni de `firestore.rules` réel dans le dépôt.
-- Le logo de l'écran de connexion utilise encore des couleurs écrites en dur dans le SVG (`fill="#F2F5F3"`).
+
+Défauts relevés (déjà présents avant la v13)
+- Thème sombre, onglet Budget : le bouton « Saisir les montants actuels de mes comptes » est blanc sur fond clair, texte quasi illisible.
+
+Outillage Claude Code (recommandations du skill claude-code-setup, non installées)
+- Serveur MCP **Playwright** : permettrait à Claude de vérifier l'appli à l'écran à chaque changement.
+- Sous-agent **revue-ui** (`.claude/agents/`) : relit chaque modification d'interface selon standards-ui (contraste AA, zones de 44 px, états).
+- Hook **après modification** : lancer `node --check app.js` et la vérification des tokens automatiquement.
 
 Fonctionnalités
+- **Revenus : choix « compter dans le total des revenus » oui / non** sur chaque entrée (demandé le 06/12/2026). Pourquoi : l'épargne et les enveloppes en % sont calculées sur le total des revenus ; un loyer encaissé des locataires sert surtout à payer le crédit de l'appartement (loyer sortant) et ne doit pas gonfler ce total. À prévoir : case à cocher dans l'étape Revenus de Mon mois, calcul `R` séparé (revenus comptés / revenus totaux) dans `calcData`, nouvelle colonne dans l'onglet Revenus du Google Sheet (contrat de données à mettre à jour), et affichage dans le Bilan.
 - Retour Excel → appli (déclencheur Apps Script qui relit les modifications faites à la main dans le Sheet).
 - Version Firebase : `10.12.2` à mettre à jour un jour, en testant aux émulateurs avant.

@@ -2,6 +2,7 @@
 
 Une ligne par choix, la plus récente en haut. Format : `AAAA-MM-JJ — Choix : X plutôt que Y — Raison : …`
 
+- 2026-12-06 — Choix : règles « pas de copie » et « pas de firestore.rules » imposées par un hook Claude Code plutôt que seulement écrites — Raison : le dépôt est public et la règle s'applique même si un fil oublie de lire GESTION.md.
 - 2026-12-06 — Choix : tokens à deux couches (primitives puis rôles `--color-*`) dans le bloc `:root` de `index.html` plutôt qu'un fichier `tokens.css` séparé — Raison : l'appli tient en un seul fichier HTML de styles (règle standards-ui) et un fichier de plus serait une requête et un cache de plus à gérer.
 - 2026-12-06 — Choix : thème sombre suivant uniquement le réglage du téléphone (`prefers-color-scheme`) — Raison : le sélecteur `data-theme` n'était utilisé nulle part dans `app.js` ; son bloc en double a été retiré.
 - 2026-12-06 — Choix : fichiers de suivi GESTION.md, ROADMAP.md, DECISIONS.md à la racine du dépôt plutôt que dans le dossier du projet Claude — Raison : une seule version, historisée par Git, lisible sur GitHub depuis le téléphone.
