@@ -2,7 +2,7 @@
 
 Une ligne par choix, la plus récente en haut. Format : `AAAA-MM-JJ — Choix : X plutôt que Y — Raison : …`
 
-- 2026-12-06 — Choix : base de l'épargne et des enveloppes en % = salaires + résultat net locatif (loyer − crédit − charges) plutôt que le total brut des revenus — Raison : « se payer en premier » porte sur l'argent réellement disponible ; un loyer qui rembourse le crédit ne fait que transiter, et un mois sans locataire ne casse pas le plan d'épargne. (À développer, voir ROADMAP.md.)
+- 2026-12-06 — Choix : base de l'épargne et des enveloppes en % = salaires + résultat net locatif (loyer − crédit − charges) (un net négatif est déduit et affiché comme effort mensuel) plutôt que le total brut des revenus — Raison : « se payer en premier » porte sur l'argent réellement disponible ; un loyer qui rembourse le crédit ne fait que transiter, et un mois sans locataire ne casse pas le plan d'épargne. (À développer, voir ROADMAP.md.)
 - 2026-12-06 — Choix : règles « pas de copie » et « pas de firestore.rules » imposées par un hook Claude Code plutôt que seulement écrites — Raison : le dépôt est public et la règle s'applique même si un fil oublie de lire GESTION.md.
 - 2026-12-06 — Choix : tokens à deux couches (primitives puis rôles `--color-*`) dans le bloc `:root` de `index.html` plutôt qu'un fichier `tokens.css` séparé — Raison : l'appli tient en un seul fichier HTML de styles (règle standards-ui) et un fichier de plus serait une requête et un cache de plus à gérer.
 - 2026-12-06 — Choix : thème sombre suivant uniquement le réglage du téléphone (`prefers-color-scheme`) — Raison : le sélecteur `data-theme` n'était utilisé nulle part dans `app.js` ; son bloc en double a été retiré.
