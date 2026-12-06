@@ -4,6 +4,7 @@ Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque parti
 Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée passe de « À faire » à « Fait », cochée et datée.
 
 ## Fait
+- [x] **06/12/2026** : tests automatiques des calculs (12 tests : base des %, reste à répartir, répartition ≤ 100 %, virements, soldes cumulés, formules du Sheet en français) et vérification GitHub Actions à chaque pull request (syntaxe, tests, tokens CSS, adresses e-mail, firestore.rules). L'appli n'est pas modifiée.
 - [x] **06/12/2026** : appli réglée avec Jimmy, pas à pas : point de départ en décembre 2026, comptes budget choisis, revenus et charges de l'appartement dans le groupe « Appartement » sur le compte IMMO, épargne des enfants séparée en deux, budget de décembre envoyé et montants actuels saisis.
 - [x] **06/12/2026** : notifications testées par Jimmy sur les deux téléphones, dans les deux sens (dépense de test).
 - [x] **06/12/2026** : nouveau `Code.gs` recollé et redéployé par Jimmy, `alignerBaseSheet` exécuté : Tableau de bord et KPI du Google Sheet sur la même base que l'appli. Le Sheet est réglé en français (formules avec « ; »), le script s'y adapte.
@@ -29,8 +30,6 @@ Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée p
 - [ ] `app.js` : quelques tailles de texte en dur dans le HTML généré (14 à 20 px) à passer sur `--text-*`.
 - [ ] `index.html` : passer les marges et espacements internes (`padding`, `gap`, `margin`) sur l'échelle `--space-*`, et les tailles de texte restantes (10,5 / 11,5 / 17 / 19 / 22 / 25 px) sur l'échelle `--text-*`, en acceptant de petits arrondis.
 - [ ] `app.js` (843 lignes, un seul fichier) : le découper en modules (`calculs.js`, `vues/*.js`, `firestore.js`) une fois des tests en place.
-- [ ] Ajouter des tests automatiques des calculs (reste à répartir, répartition ≤ 100 %, soldes cumulés, virements) avec les émulateurs Firebase.
-- [ ] Ajouter une vérification automatique sur GitHub (Actions) à chaque pull request : syntaxe JS, tokens CSS tous définis, pas d'adresse e-mail ni de `firestore.rules` réel dans le dépôt.
 
 ### Outillage Claude Code (recommandations du skill claude-code-setup, non installées)
 - [ ] Serveur MCP **Playwright** : permettrait à Claude de vérifier l'appli à l'écran à chaque changement.

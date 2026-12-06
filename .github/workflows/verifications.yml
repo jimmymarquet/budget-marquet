@@ -1,0 +1,22 @@
+# Vérifications automatiques à chaque pull request (gratuit : dépôt public).
+name: Vérifications
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntaxe des fichiers JavaScript
+        run: for f in app.js config.js firebase-messaging-sw.js; do node --check "$f"; done
+      - name: Tests des calculs (app.js et Code.gs)
+        run: node --test tests/*.test.mjs
+      - name: Tokens CSS, adresses e-mail, firestore.rules
+        run: node tests/verifier-depot.mjs

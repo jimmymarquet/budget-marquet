@@ -56,5 +56,10 @@ Contrat avec le Google Sheet : noms d'onglets et de colonnes figés. Les listes 
 - Thème sombre : seuls les rôles changent, dans le bloc `@media (prefers-color-scheme: dark)`.
 - Composants communs déjà définis : `.card`, `.btn` (`.ghost`, `.danger`), `.field`, `.item`/`.list`, `.chip`, `.pill`, `.seg`, `.note`, `.toast`, `.sheet`, `.tabs`. Les réutiliser avant d'en créer.
 
+## Tests automatiques
+- `node --test tests/*.test.mjs` : calculs de `app.js` (base des %, reste à répartir, répartition, virements, soldes des budgets) et formules de `Code.gs` (format du Sheet en français). Les tests recopient les fonctions de `app.js` dans un bac à sable (`tests/extraire.mjs`) : l'appli n'est pas modifiée. Si une fonction testée est renommée, mettre à jour la liste `NOMS` du test.
+- `node tests/verifier-depot.mjs` : tokens CSS tous définis, aucune adresse e-mail réelle, pas de `firestore.rules`.
+- GitHub Actions (`.github/workflows/verifications.yml`) lance tout cela à chaque pull request : une croix rouge sur la PR = ne pas fusionner.
+
 ## Tester sans toucher aux vraies données
 Émulateurs Firebase (auth 9099, firestore 8080), puis ouvrir `http://localhost:<port>/?emu`. Dans la console du navigateur : `__test.login('jimmy@test.fr')`.
