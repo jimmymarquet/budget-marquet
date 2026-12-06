@@ -23,7 +23,7 @@ Règles de travail pour toute personne (ou Claude) qui intervient sur ce dépôt
 À chaque changement de `index.html`, `app.js` ou `config.js` (sinon les téléphones peuvent garder l'ancienne version en cache), passer de N à N+1 :
 - `?v=N` des deux balises `<script>` en bas de `index.html` ;
 - `const CACHE = 'budget-vN'` dans `firebase-messaging-sw.js` ;
-- « Version de l'appli : N. » dans `app.js` (Réglages > Compte).
+- `const APP_VERSION = N` en haut de `app.js` (affiché dans l'en-tête, sous « Jimmy & Jennifer », et dans Réglages > Compte).
 
 Le skill du projet `/livrer-version` (`.claude/skills/livrer-version/`) fait ces étapes et les vérifications.
 

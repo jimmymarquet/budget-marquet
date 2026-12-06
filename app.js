@@ -4,6 +4,8 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, setDoc, deleteDoc, writeBatch, query, where, orderBy, limit, getDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { getMessaging, getToken, onMessage, isSupported } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js';
 
+// Numéro de version affiché dans l'en-tête et Réglages (à changer à chaque livraison, voir /livrer-version).
+const APP_VERSION = 15;
 const CFG = self.BUDGET_CONFIG;
 const fbCfg = { ...CFG.firebase };
 // Sur l'hébergement Firebase, la connexion passe par le même domaine que l'appli (plus fiable sur Android).
@@ -199,6 +201,7 @@ function toast(t){ let el = document.querySelector('.toast'); if (!el) { el = do
 function render(){
   if (!F.user || !F.nom) return;
   $('#mLabel').textContent = mLabel(cur);
+  $('#appVer').textContent = ' · v' + APP_VERSION;
   $('#whoBtn').innerHTML = `<span class="avatar av-${F.nom}">${F.nom[0]}</span>${F.nom}`;
   const s = $('#sync'); s.hidden = false; s.textContent = F.online ? 'Synchronisé' : 'Hors ligne'; s.classList.toggle('off', !F.online);
   document.querySelectorAll('.tab').forEach(t=>t.setAttribute('aria-current', t.dataset.v===view ? 'page' : 'false'));
@@ -502,7 +505,7 @@ function reglages(){
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 14.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : ${APP_VERSION}.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 

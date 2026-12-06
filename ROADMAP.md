@@ -3,6 +3,7 @@
 Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque partie.
 
 ## Fait
+- **06/12/2026 (v15)** : numéro de version affiché dans l'en-tête (« Jimmy & Jennifer · v15 »), une seule source `APP_VERSION` dans `app.js`.
 - **06/12/2026 (v14)** : net locatif (loyers − charges du 3e groupe « Appartement ») ; les enveloppes en % se calculent sur revenus hors loyers + net locatif ; carte « Effort locatif » / « Net locatif » dans le Bilan et détail dans Mon mois > Revenus. Point de départ dans Réglages (« Débuter avec l'appli ») : les mois d'avant restent dans Firestore mais ne comptent plus, réversible. Bouton « Saisir les montants actuels » lisible en thème sombre. Testé aux émulateurs (clair et sombre).
 - **06/12/2026 (v13)** : bonnes pratiques du projet. GESTION.md, ROADMAP.md, DECISIONS.md et CLAUDE.md ; design tokens réorganisés en primitives + rôles (standards-ui), couleurs en dur de `app.js` remplacées par des tokens, bloc du thème sombre en double retiré ; hook anti-copie et skill `/livrer-version`. Vérifié aux émulateurs : 30 écrans identiques avant / après (clair et sombre).
 - **28/11/2026 (v12)** : Mon mois en 7 étapes avec Récapitulatif ; virements par compte dans Budget, Bilan et Mon mois ; carte « Solde du budget général » en haut du Bilan ; bouton ± et montants négatifs en rouge ; « + Ajouter un budget » depuis l'onglet Budget ; mise à jour de l'appli sans cache périmé.
