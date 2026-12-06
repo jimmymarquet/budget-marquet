@@ -4,6 +4,7 @@ Mise à jour à la fin de chaque tâche. Le plus récent en haut de chaque parti
 Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée passe de « À faire » à « Fait », cochée et datée.
 
 ## Fait
+- [x] **06/12/2026** : hypothèses H1 à H7 du fichier Excel validées. Bug de la cellule AG49 de décembre corrigé dans l'ancien fichier (gardé hors du dépôt).
 - [x] **06/12/2026 (Apps Script)** : Google Sheet aligné sur l'appli v15. Menu « Budget Marquet > Aligner les calculs sur l'appli » (fonction `alignerBaseSheet` de `Code.gs`) : enveloppes en % du Tableau de bord et des KPI calculées sur la base (revenus hors loyer + net locatif) ; taux d'épargne, charges fixes, besoins et envies sans les charges de l'appartement, l'effort locatif comptant en besoin. Nouvelles lignes : Tableau de bord B24:C25 et KPI lignes 34-35 (charges de l'appartement, base des %). Vérifié avec LibreOffice sur un mois type (résultats identiques à l'appli). Relançable sans risque.
 - [x] **06/12/2026 (v15)** : numéro de version affiché dans l'en-tête (« Jimmy & Jennifer · v15 »), une seule source `APP_VERSION` dans `app.js`. Bilan : « Revenus du mois » hors loyers ; les charges du groupe Appartement sortent des rubriques et seul l'effort locatif (net négatif) apparaît dans la répartition. Taux d'épargne, poids des charges fixes, règle 50/30/20, évolution sur 6 mois et Conseils calculés sur la base (revenus hors loyer − effort locatif), sans les charges locatives. Onglet Budget : deux gros boutons « − Ajouter une dépense » (choix du budget par compte / nom / type, puis montant et qui a payé) et « ⇄ Virements à faire » (virements du mois vers les comptes + remboursements avec « Fait ✓ »), pensés pour Jennifer. ROADMAP en cases à cocher.
 - [x] **06/12/2026 (v14)** : net locatif (loyers − charges du 3e groupe « Appartement ») ; les enveloppes en % se calculent sur revenus hors loyers + net locatif ; carte « Effort locatif » / « Net locatif » dans le Bilan et détail dans Mon mois > Revenus. Point de départ dans Réglages (« Débuter avec l'appli ») : les mois d'avant restent dans Firestore mais ne comptent plus, réversible. Bouton « Saisir les montants actuels » lisible en thème sombre. Testé aux émulateurs (clair et sombre).
@@ -21,8 +22,6 @@ Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée p
 ### Priorité haute
 - [ ] Côté Jimmy : recoller `apps-script/Code.gs` dans le Google Sheet, redéployer (Nouvelle version), puis lancer une fois le menu « Budget Marquet > Aligner les calculs sur l'appli ».
 - [ ] Vérifier sur les deux téléphones que la notification arrive bien à l'autre personne à chaque mise à jour du budget (le test direct de l'Apps Script est impossible depuis le cloud).
-- [ ] Valider les hypothèses H1 à H7 de l'onglet « Lisez-moi » du fichier Excel.
-- [ ] Corriger dans le fichier d'origine le bug Déc.-26 AG49 (pointe vers la table d'octobre).
 
 ### Qualité du code (refactorisations non faites car plus risquées, à faire par petites étapes vérifiées)
 - [ ] `app.js` : remplacer les ~60 attributs `style="…"` écrits dans le HTML généré par des classes utilitaires dans `index.html` (`.mt-2`, `.text-danger`…).
@@ -38,6 +37,7 @@ Format : cases à cocher, `- [x]` fait, `- [ ]` à faire. Une tâche terminée p
 - [ ] Hook **après modification** : lancer `node --check app.js` et la vérification des tokens automatiquement.
 
 ### Fonctionnalités
+- [ ] Onglets « Dette » et « Bourse » de l'ancien fichier : mis de côté, à décider plus tard.
 - [ ] **Point de départ, suppression définitive** (si Jimmy le demande) : effacer les mois archivés dans Firestore et le Google Sheet, avec confirmation.
 - [ ] Retour Excel → appli (déclencheur Apps Script qui relit les modifications faites à la main dans le Sheet).
 - [ ] Version Firebase : `10.12.2` à mettre à jour un jour, en testant aux émulateurs avant.
