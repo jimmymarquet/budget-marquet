@@ -26,7 +26,7 @@ const ref = (name, id) => doc(db, FOYER + '/' + name, id);
 /* ---------- Outils ---------- */
 const MOIS = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
 const MCOURT = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
-const TCOL = ['var(--besoin)','var(--envie)','var(--epargne)'];
+const TCOL = ['var(--color-besoin)','var(--color-envie)','var(--color-epargne)'];
 const FREQ = { Mensuel:1, Trimestriel:3, Semestriel:6, Annuel:12 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -64,7 +64,12 @@ const calc = k => calcData(monthData(k));
 function calcData(m){
   if (!m) return null;
   const R = m.revenus.reduce((a,r)=>a+(+r.montant||0),0);
-  const envAmt = e => (+e.montant||0) + (+e.pct||0)*R;
+  // Locatif : revenus et prélèvements du 3e groupe (« Appartement »). Les enveloppes en % se calculent sur
+  // salaires + net locatif (loyers − charges du groupe), jamais sur le loyer brut. Un net négatif réduit la base.
+  const gLoc = P().groupes?.[2], loyers = gLoc ? m.revenus.filter(r=>r.groupe===gLoc).reduce((a,r)=>a+(+r.montant||0),0) : 0;
+  const chargesLoc = loyers > 0 ? m.prelevements.filter(p=>p.groupe===gLoc).reduce((a,p)=>a+mens(p),0) : 0;
+  const netLoc = loyers - chargesLoc, base = R - chargesLoc;
+  const envAmt = e => (+e.montant||0) + (+e.pct||0)*base;
   const E = m.epargne.reduce((a,e)=>a+envAmt(e),0);
   const sec = [0,0,0]; m.prelevements.forEach(p => sec[p.partie] += mens(p));
   const C = sec[0]+sec[1]+sec[2], reste = R - E - C;
@@ -77,7 +82,7 @@ function calcData(m){
   m.prelevements.forEach(p=>add(p.type,p.compte,mens(p)));
   m.repartition.forEach(r=>add(r.type,r.compte,repAmt(r)));
   const credits = {}; m.revenus.forEach(r=>{ if (r.compte) credits[r.compte] = (credits[r.compte]||0) + (+r.montant||0); });
-  return { m, R, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
+  return { m, R, base, gLoc, loyers, chargesLoc, netLoc, E, sec, C, reste, pctTot, repAmt, envAmt, RP, byType, byCompte, credits, annuelAnticipe: sec[2]*12, nonReparti: Math.max(reste,0)-RP };
 }
 function allLines(c){
   const out = [], parts = P().parties;
@@ -112,7 +117,7 @@ function virComptes(m){
 function virCard(m, titre, note){
   const L = virComptes(m); if (!L.length) return '';
   const IN = L.filter(x=>x.net>0), OUT = L.filter(x=>x.net<0), tot = IN.reduce((a,x)=>a+x.net,0);
-  const row = x => `<div class="item" style="cursor:default;padding:9px 0"><div class="sp"><div class="t">${esc(x.compte)}</div><div class="m">${eur(x.alloc,2)} prévus${x.credit>0.005?' − '+eur(x.credit,2)+' de revenus reçus':''}</div></div><div class="a num" style="${x.net<0?'color:var(--warn)':''}">${eur(Math.abs(x.net),2)}</div></div>`;
+  const row = x => `<div class="item" style="cursor:default;padding:9px 0"><div class="sp"><div class="t">${esc(x.compte)}</div><div class="m">${eur(x.alloc,2)} prévus${x.credit>0.005?' − '+eur(x.credit,2)+' de revenus reçus':''}</div></div><div class="a num" style="${x.net<0?'color:var(--color-warning)':''}">${eur(Math.abs(x.net),2)}</div></div>`;
   return `<section class="card"><div class="sechead"><div class="sp"><h2>${esc(titre)}</h2></div><div class="total num">${eur(tot,2)}</div></div>${note?`<p class="muted small" style="margin:0 0 4px">${note}</p>`:''}
     ${IN.length?`<h3 style="margin:8px 0 0">À verser vers</h3><div class="list">${IN.map(row).join('')}</div>`:''}
     ${OUT.length?`<h3 style="margin:10px 0 0">À prendre sur</h3><p class="muted small" style="margin:2px 0 0">Ces comptes reçoivent plus de revenus que ce qui y est prévu : c'est d'ici que partent les virements.</p><div class="list">${OUT.map(row).join('')}</div>`:''}</section>`;
@@ -202,6 +207,7 @@ function render(){
   if (F.foyerOk === null) { v.innerHTML = '<div class="card empty"><p class="muted">Chargement du budget…</p></div>'; return; }
   const nv = virAFaire().length, vb = $('#virBadge'); if (vb) { vb.hidden = !nv; vb.textContent = nv; }
   if (view === 'virements') { v.innerHTML = virements(); bindView(); return; }
+  if (depart() && cur < depart() && view !== 'reglages' && view !== 'conseils') { v.innerHTML = archiveView(); bindView(); return; }
   if (view !== 'reglages' && view !== 'comptes' && !monthData(cur)) { v.innerHTML = emptyMonthView(); bindEmpty(); return; }
   v.innerHTML = (view!=='reglages' && view!=='conseils' ? draftBanner() : '') +
     (view==='bilan' ? bilan() : view==='mois' ? mois() : view==='comptes' ? budget() : view==='conseils' ? conseils() : reglages());
@@ -270,7 +276,7 @@ function bindEmpty(){
 function donut(parts, size=112, stroke=16){
   const tot = parts.reduce((a,p)=>a+p.v,0) || 1, r = (size-stroke)/2, c = 2*Math.PI*r; let off = 0;
   const segs = parts.map(p => { const len = p.v/tot*c; const s = `<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${p.c}" stroke-width="${stroke}" stroke-dasharray="${Math.max(len-2,0)} ${c}" stroke-dashoffset="${-off}" transform="rotate(-90 ${size/2} ${size/2})"/>`; off += len; return s; }).join('');
-  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Répartition besoins, envies, épargne"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="${stroke}"/>${segs}</svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Répartition besoins, envies, épargne"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="var(--color-surface-2)" stroke-width="${stroke}"/>${segs}</svg>`;
 }
 function trend(){
   const keys = []; for (let i=5;i>=0;i--) keys.push(shiftKey(cur,-i));
@@ -281,29 +287,29 @@ function trend(){
   const x = i => pl + i*(W-pl-pr)/5, y = v => pt + (1-v/max)*(H-pt-pb);
   const line = (key,colr) => { const pts = data.map((d,i)=>d[key]!=null?[x(i),y(d[key])]:null).filter(Boolean); if(!pts.length) return ''; const last = pts[pts.length-1];
     return `<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${colr}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${last[0]}" cy="${last[1]}" r="4" fill="${colr}"/>`; };
-  const grid = [0,.5,1].map(f=>`<line x1="${pl}" x2="${W-pr}" y1="${y(max*f)}" y2="${y(max*f)}" stroke="var(--line)"/><text x="${W-pr}" y="${y(max*f)-4}" text-anchor="end" font-size="10" fill="var(--muted)">${(max*f/1000).toLocaleString('fr-FR')} k€</text>`).join('');
-  const labels = data.map((d,i)=>`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===5?'end':'middle'}" font-size="10.5" fill="var(--muted)" font-weight="${d.k===cur?700:400}">${MCOURT[+d.k.split('-')[1]-1]}</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Évolution sur 6 mois">${grid}${line('R','var(--accent)')}${line('D','var(--envie)')}${line('E','var(--epargne)')}${labels}</svg>
-  <div class="row small muted" style="gap:14px;flex-wrap:wrap"><span class="row" style="gap:6px"><span class="dot" style="background:var(--accent)"></span>Revenus</span><span class="row" style="gap:6px"><span class="dot" style="background:var(--envie)"></span>Dépenses (besoins + envies)</span><span class="row" style="gap:6px"><span class="dot" style="background:var(--epargne)"></span>Épargne</span></div>`;
+  const grid = [0,.5,1].map(f=>`<line x1="${pl}" x2="${W-pr}" y1="${y(max*f)}" y2="${y(max*f)}" stroke="var(--color-border)"/><text x="${W-pr}" y="${y(max*f)-4}" text-anchor="end" font-size="10" fill="var(--color-text-muted)">${(max*f/1000).toLocaleString('fr-FR')} k€</text>`).join('');
+  const labels = data.map((d,i)=>`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===5?'end':'middle'}" font-size="10.5" fill="var(--color-text-muted)" font-weight="${d.k===cur?700:400}">${MCOURT[+d.k.split('-')[1]-1]}</text>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Évolution sur 6 mois">${grid}${line('R','var(--color-primary)')}${line('D','var(--color-envie)')}${line('E','var(--color-epargne)')}${labels}</svg>
+  <div class="row small muted" style="gap:14px;flex-wrap:wrap"><span class="row" style="gap:6px"><span class="dot" style="background:var(--color-primary)"></span>Revenus</span><span class="row" style="gap:6px"><span class="dot" style="background:var(--color-envie)"></span>Dépenses (besoins + envies)</span><span class="row" style="gap:6px"><span class="dot" style="background:var(--color-epargne)"></span>Épargne</span></div>`;
 }
 const logItem = l => { const d = new Date(l.le); return `<div class="item"><span class="avatar av-${esc(l.par)}">${esc((l.par||'?')[0])}</span><div class="sp"><div style="font-size:14px"><b>${esc(l.par)}</b> ${esc(l.texte || (l.action + ' ' + (l.nouveau||'')))}</div><div class="m">${d.toLocaleDateString('fr-FR',{day:'numeric',month:'short'})} à ${d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}${l.mois?' · '+mLabel(l.mois):''}</div></div></div>`; };
 function bilan(){
   const c = calc(cur), R = c.R || 1, parts = P().parties, obj = P().objectifs || {};
   const flow = [
-    {n:'Épargne & enveloppes', v:c.E, col:'#9FE3C9'}, {n:parts[0], v:c.sec[0], col:'#FFFFFF'}, {n:parts[1], v:c.sec[1], col:'#FFD3B8'},
-    {n:parts[2], v:c.sec[2], col:'#B9CFFF'}, {n:'Répartition du reste', v:c.RP, col:'#F7E27A'} ];
+    {n:'Épargne & enveloppes', v:c.E, col:'var(--chart-1)'}, {n:parts[0], v:c.sec[0], col:'var(--chart-2)'}, {n:parts[1], v:c.sec[1], col:'var(--chart-3)'},
+    {n:parts[2], v:c.sec[2], col:'var(--chart-4)'}, {n:'Répartition du reste', v:c.RP, col:'var(--chart-5)'} ];
   const tauxEp = c.byType[2]/R, cibleEp = obj.epargne ?? .2, plafFix = obj.chargesFixes ?? .45;
   const pctChip = Math.abs(c.pctTot-1) < .0005 ? `<span class="chip c-ok">100 % réparti</span>` : c.pctTot > 1 ? `<span class="chip c-bad">${pct(c.pctTot)} : dépasse 100 %</span>` : `<span class="chip c-warn">${pct(c.pctTot)} réparti</span>`;
   const target = [obj.besoins ?? .5, obj.envies ?? .3, cibleEp];
   const tb = [0,1,2].map(t => { const v = c.byType[t]/R, d = v-target[t], good = t===2 ? d >= -0.02 : d <= 0.02;
     return `<div><div class="row small"><span class="dot" style="background:${TCOL[t]}"></span><b>${esc(typeName(t))}</b><span class="sp"></span><span class="num"><b>${pct(v)}</b> <span class="muted">· cible ${pct(target[t])}</span></span></div>
       <div class="bar"><i style="width:${Math.min(v,1)*100}%;background:${TCOL[t]}"></i><u style="left:${target[t]*100}%"></u></div>
-      <div class="small ${good?'muted':''}" style="margin-top:3px;${good?'':'color:var(--warn)'}">${eur(c.byType[t])} ${good?'':'· '+(d>0?'+':'')+pct(d)+' vs cible'}</div></div>`; }).join('');
+      <div class="small ${good?'muted':''}" style="margin-top:3px;${good?'':'color:var(--color-warning)'}">${eur(c.byType[t])} ${good?'':'· '+(d>0?'+':'')+pct(d)+' vs cible'}</div></div>`; }).join('');
   const top = allLines(c).filter(l=>l.kind!=='env').sort((a,b)=>b.v-a.v).slice(0,5);
   const prev = calc(shiftKey(cur,-1)), dRev = prev ? c.R - prev.R : null;
   const recent = F.journal.slice(0,4);
   const { vis } = visibleBudgets(), gTot = vis.reduce((a,b)=>a+b.solde,0), gNeg = vis.filter(b=>b.solde<-0.005), gVir = vis.reduce((a,b)=>a+b.aVirer,0);
-  const GCOL = ['#9FE3C9','#FFFFFF','#FFD3B8','#B9CFFF','#F7E27A','#E7C6FF','#A8E6F0','#FFB3C7'], gC = {};
+  const GCOL = ['var(--chart-1)','var(--chart-2)','var(--chart-3)','var(--chart-4)','var(--chart-5)','var(--chart-6)','var(--chart-7)','var(--chart-8)'], gC = {};
   vis.forEach(b => gC[b.compte] = (gC[b.compte]||0) + b.solde);
   const gAll = Object.entries(gC).sort((x,y)=>y[1]-x[1]).map(([n,v],i)=>({n, v, col:GCOL[i%GCOL.length]}));
   const gParts = gAll.filter(f=>f.v>0.005), gNegC = gAll.filter(f=>f.v<-0.005), gPos = gParts.reduce((a,f)=>a+f.v,0) || 1;
@@ -319,8 +325,9 @@ function bilan(){
   ${virMoisCard()}
   <div class="kpis">
     <div class="card kpi"><h3>Taux d'épargne</h3><div class="v num">${pct(tauxEp,1)}</div><div class="s num">${eur(c.byType[2])} mis de côté</div><span class="chip ${tauxEp>=cibleEp?'c-ok':tauxEp>=cibleEp/2?'c-warn':'c-bad'}">${tauxEp>=cibleEp?'Objectif atteint':'Objectif : '+pct(cibleEp)}</span></div>
-    <div class="card kpi"><h3>Reste à répartir</h3><div class="v num" style="${c.reste<0?'color:var(--bad)':''}">${eur(c.reste)}</div><div class="s num">${pct(c.reste/R,1)} des revenus</div>${c.reste<0?'<span class="chip c-bad">Budget dépassé</span>':pctChip}</div>
+    <div class="card kpi"><h3>Reste à répartir</h3><div class="v num" style="${c.reste<0?'color:var(--color-danger)':''}">${eur(c.reste)}</div><div class="s num">${pct(c.reste/R,1)} des revenus</div>${c.reste<0?'<span class="chip c-bad">Budget dépassé</span>':pctChip}</div>
     <div class="card kpi"><h3>Poids des charges fixes</h3><div class="v num">${pct(c.sec[1]/R)}</div><div class="s num">${eur(c.sec[1])} par mois</div><span class="chip ${c.sec[1]/R<=plafFix?'c-ok':'c-warn'}">${c.sec[1]/R<=plafFix?'Sous le plafond de '+pct(plafFix):'Au-dessus de '+pct(plafFix)}</span></div>
+    ${c.loyers > 0.005 ? `<div class="card kpi"><h3>${c.netLoc < -0.005 ? 'Effort locatif' : 'Net locatif'}</h3><div class="v num ${c.netLoc<-0.005?'text-danger':''}">${eur(c.netLoc)}</div><div class="s num">${eur(c.loyers)} de loyers − ${eur(c.chargesLoc)} de charges</div><span class="chip ${c.netLoc < -0.005 ? 'c-warn' : 'c-ok'}">${c.netLoc < -0.005 ? 'À compléter chaque mois' : 'Le locatif rapporte'}</span></div>` : ''}
     <div class="card kpi"><h3>Provisions annuelles</h3><div class="v num">${eur(c.annuelAnticipe)}</div><div class="s num">soit ${eur(c.sec[2])} à mettre de côté / mois</div></div>
   </div>
   <section class="card"><div class="row" style="margin-bottom:12px"><h2 class="sp">Besoins, envies, épargne</h2><span class="small muted">règle ${Math.round(target[0]*100)}/${Math.round(target[1]*100)}/${Math.round(target[2]*100)}</span></div>
@@ -333,23 +340,25 @@ function bilan(){
 
 /* ---------- Mon mois ---------- */
 const STEPS = () => { const p = P().parties; return [{id:'rev',n:'Revenus'},{id:'env',n:'Épargne & enveloppes'},{id:0,n:p[0]},{id:1,n:p[1]},{id:2,n:p[2]},{id:'rep',n:'Répartition du reste'},{id:'recap',n:'Récapitulatif'}]; };
+// Détail du net locatif (affiché quand un revenu est dans le groupe locatif).
+const locNote = c => c.loyers > 0.005 ? `<div class="note mt-3">Loyers (${esc(c.gLoc)}) ${eur(c.loyers,2)} − charges du même groupe ${eur(c.chargesLoc,2)} = <b class="num ${c.netLoc<-0.005?'text-danger':''}">net locatif ${eur(c.netLoc,2)}</b>.<br>Les enveloppes en % se calculent sur <b class="num">${eur(c.base,2)}</b> (revenus hors loyers + net locatif).</div>` : '';
 const head = (t, v, hint) => `<div class="sechead"><div class="sp"><h2>${esc(t)}</h2></div><div class="total num">${eur(v,2)}</div></div><p class="muted small" style="margin:0 0 4px">${esc(hint)}</p>`;
 function mois(){
   const c = calc(cur), st = STEPS(), cs = st[step]; let body = '';
-  if (cs.id === 'rev') body = head('Revenus du mois', c.R, 'Salaires, loyer perçu, CAF…') + `<div class="list">${c.m.revenus.map(r=>`<button class="item" data-edit="rev" data-id="${r.id}"><div class="sp"><div class="t">${esc(r.source)}</div><div class="m">${esc(r.groupe||'')}${r.compte?' · crédité sur '+esc(r.compte):''}</div></div><div class="a num">${eur(r.montant,2)}<small>${pct(r.montant/(c.R||1),1)}</small></div></button>`).join('')}</div><button class="add" data-add="rev">+ Ajouter un revenu</button>`;
-  else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus. Chaque ligne est un budget : son montant s\'ajoute à l\'onglet Budget à la mise à jour.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+' des revenus':''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
+  if (cs.id === 'rev') body = head('Revenus du mois', c.R, 'Salaires, loyer perçu, CAF…') + `<div class="list">${c.m.revenus.map(r=>`<button class="item" data-edit="rev" data-id="${r.id}"><div class="sp"><div class="t">${esc(r.source)}</div><div class="m">${esc(r.groupe||'')}${r.compte?' · crédité sur '+esc(r.compte):''}</div></div><div class="a num">${eur(r.montant,2)}<small>${pct(r.montant/(c.R||1),1)}</small></div></button>`).join('')}</div><button class="add" data-add="rev">+ Ajouter un revenu</button>${locNote(c)}`;
+  else if (cs.id === 'env') body = head(cs.n, c.E, 'L\'argent placé en premier : épargne, enfants, projets. En € et/ou en % des revenus. Chaque ligne est un budget : son montant s\'ajoute à l\'onglet Budget à la mise à jour.') + `<div class="list">${c.m.epargne.map(e=>`<button class="item" data-edit="env" data-id="${e.id}"><span class="tag t-${e.type}"></span><div class="sp"><div class="t">${esc(e.enveloppe)}</div><div class="m">${esc(e.compte)}${+e.pct?' · '+pct(e.pct,1)+(c.loyers>0.005?' de la base':' des revenus'):''}</div></div><div class="a num">${eur(c.envAmt(e),2)}</div></button>`).join('')}</div><button class="add" data-add="env">+ Ajouter une enveloppe</button>`;
   else if (cs.id === 'recap') { const pend = isPending(cur), delta = budgetDelta(), dTot = delta.reduce((a,x)=>a+x.v,0), v = F.months[cur]?.envoi;
-    const kp = (t, val, bad) => `<div class="card kpi" style="box-shadow:none;background:var(--bg)"><h3>${esc(t)}</h3><div class="v num" style="font-size:20px;${bad?'color:var(--bad)':''}">${eur(val)}</div></div>`;
+    const kp = (t, val, bad) => `<div class="card kpi" style="box-shadow:none;background:var(--color-bg)"><h3>${esc(t)}</h3><div class="v num" style="font-size:20px;${bad?'color:var(--color-danger)':''}">${eur(val)}</div></div>`;
     body = `<div class="sechead"><div class="sp"><h2>Récapitulatif de ${mLabel(cur)}</h2></div></div>
       <p class="muted small" style="margin:0 0 10px">${pend ? 'Vérifiez, puis lancez : les budgets sont crédités, le fichier Excel est mis à jour et ' + other() + ' est prévenu(e).' : 'Budgets à jour' + (v ? ', mis à jour par ' + esc(v.par) + ' le ' + new Date(v.le).toLocaleDateString('fr-FR',{day:'numeric',month:'long'}) : '') + '. Toute modification d\'une étape repasse en configuration.'}</p>
       <div class="kpis" style="margin-bottom:12px">${kp('Revenus', c.R)}${kp('Épargne & enveloppes', c.E)}${kp(P().parties[0] + ' + ' + P().parties[1].toLowerCase(), c.sec[0]+c.sec[1])}${kp(P().parties[2], c.sec[2])}${kp('Répartition du reste', c.RP)}${kp('Reste non réparti', c.nonReparti, c.reste<0)}</div>
       ${pend ? (delta.length ? `<h3 style="margin-bottom:2px">Ajouté aux budgets : ${dTot>=0?'+':''}${eur(dTot,2)}</h3><div class="list">${delta.map(x=>`<div class="item" style="cursor:default;padding:7px 0"><div class="sp small">${esc(x.nom)}</div><b class="num small">${x.v>0?'+':''}${eur(x.v,2)}</b></div>`).join('')}</div>` : '<p class="muted small">Aucun montant de budget ne change.</p>') : ''}
-      ${c.pctTot > 1.0005 ? '<div class="note" style="color:var(--bad);margin-top:10px">La répartition du reste dépasse 100 %. Corrigez-la à l\'étape précédente.</div>' : ''}
+      ${c.pctTot > 1.0005 ? '<div class="note" style="color:var(--color-danger);margin-top:10px">La répartition du reste dépasse 100 %. Corrigez-la à l\'étape précédente.</div>' : ''}
       ${pend ? `<button class="btn" data-send style="width:100%;margin-top:14px" ${c.pctTot > 1.0005?'disabled':''}>${majLabel(cur)}</button>` : ''}`; }
   else if (cs.id === 'rep') { const over = c.pctTot > 1.0005;
     body = head(cs.n, c.RP, `Ce qui reste après tout le reste (${eur(c.reste,2)}), partagé en pourcentages. Maximum 100 %. Chaque part est un budget de l'onglet Budget.`) +
-      `<div class="pctmeter"><i style="width:${Math.min(c.pctTot,1)*100}%;background:${over?'var(--bad)':Math.abs(c.pctTot-1)<.0005?'var(--ok)':'var(--warn)'}"></i></div>
-       <div class="row small"><b class="num" style="${over?'color:var(--bad)':''}">${pct(c.pctTot,1)} réparti</b><span class="sp"></span><span class="muted num">${over?'Retirez '+pct(c.pctTot-1,1)+' pour revenir à 100 %':'Reste '+pct(1-c.pctTot,1)+' à attribuer'}</span></div>
+      `<div class="pctmeter"><i style="width:${Math.min(c.pctTot,1)*100}%;background:${over?'var(--color-danger)':Math.abs(c.pctTot-1)<.0005?'var(--color-success)':'var(--color-warning)'}"></i></div>
+       <div class="row small"><b class="num" style="${over?'color:var(--color-danger)':''}">${pct(c.pctTot,1)} réparti</b><span class="sp"></span><span class="muted num">${over?'Retirez '+pct(c.pctTot-1,1)+' pour revenir à 100 %':'Reste '+pct(1-c.pctTot,1)+' à attribuer'}</span></div>
       <div class="list" style="margin-top:6px">${c.m.repartition.map(r=>`<button class="item" data-edit="rep" data-id="${r.id}"><span class="tag t-${r.type}"></span><div class="sp"><div class="t">${esc(r.poste)}</div><div class="m">${esc(r.compte)} · ${pct(r.pct,1)}</div></div><div class="a num">${eur(c.repAmt(r),2)}</div></button>`).join('')}</div><button class="add" data-add="rep">+ Ajouter une part</button>`; }
   else { const L = c.m.prelevements.filter(p=>p.partie===cs.id);
     const hint = ['Courses, essence, abonnements perso… ce qui part chaque mois. Pas un budget : sert à calculer le reste.','Prêts, assurances, énergie, téléphone… Pas un budget : sert à calculer le reste.','Dépenses annuelles lissées : taxe foncière, entretien, Noël… Chaque ligne est un budget : le montant mensuel s\'ajoute à l\'onglet Budget.'][cs.id];
@@ -358,22 +367,22 @@ function mois(){
   <section class="card">${body}</section>
   ${cs.id==='recap' ? virCard(c.m, 'Virements à faire', 'Ce qu\'il faudra verser sur chaque compte pour ' + mLabel(cur) + ' avec cette configuration.') : ''}
   <div class="navsteps"><button class="btn ghost" data-go="-1" ${step===0?'disabled':''}>Précédent</button><span class="sp"></span>${step===st.length-1 ? (isPending(cur)?`<button class="btn" data-send>${majLabel(cur)}</button>`:'<button class="btn" disabled>Budgets à jour ✓</button>') : step===st.length-2 ? '<button class="btn" data-go="1">Voir le récapitulatif</button>' : '<button class="btn" data-go="1">Étape suivante</button>'}</div>
-  <div class="restebar"><div class="sp"><div class="small" style="opacity:.75">Reste après dépenses et épargne</div><div class="total num" style="${c.reste<0?'color:var(--bad)':''}">${eur(c.reste,2)}</div></div><div class="small num" style="text-align:right;opacity:.85">${pct(c.reste/(c.R||1),1)}<br>des revenus</div></div>`;
+  <div class="restebar"><div class="sp"><div class="small" style="opacity:.75">Reste après dépenses et épargne</div><div class="total num" style="${c.reste<0?'color:var(--color-danger)':''}">${eur(c.reste,2)}</div></div><div class="small num" style="text-align:right;opacity:.85">${pct(c.reste/(c.R||1),1)}<br>des revenus</div></div>`;
 }
 
 /* ---------- Budget : les enveloppes et leur solde (par compte, nom, type) ---------- */
 const bVal = b => budgetVue==='mois' ? b.allocCur : b.solde;
 const bItem = (b, sub) => { const resteM = b.allocCur - b.depCur;
-  const small = budgetVue==='mois' ? (b.depCur>0.005 ? `dépensé ${eur(b.depCur,0)} · <span style="color:${resteM<-0.005?'var(--bad)':'var(--ok)'}">reste ${eur(resteM,0)}</span>` : 'alloué ce mois')
-    : [b.allocCur>0.005?'+'+eur(b.allocCur,0)+' ce mois':'', b.aVirer>0.005?`<span style="color:var(--warn)">${eur(b.aVirer,0)} à virer</span>`:''].filter(Boolean).join(' · ');
-  return `<button class="item" data-bud="${esc(b.bid)}"><span class="tag t-${b.type}"></span><div class="sp"><div class="t">${esc(b.nom)}</div><div class="m">${esc(sub)}${Math.abs(b.pending)>0.005?` · <span style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} à la mise à jour</span>`:''}</div></div><div class="a num" style="${bVal(b)<-0.005?'color:var(--bad)':''}">${eur(bVal(b),2)}<small>${small}</small></div></button>`; };
+  const small = budgetVue==='mois' ? (b.depCur>0.005 ? `dépensé ${eur(b.depCur,0)} · <span style="color:${resteM<-0.005?'var(--color-danger)':'var(--color-success)'}">reste ${eur(resteM,0)}</span>` : 'alloué ce mois')
+    : [b.allocCur>0.005?'+'+eur(b.allocCur,0)+' ce mois':'', b.aVirer>0.005?`<span style="color:var(--color-warning)">${eur(b.aVirer,0)} à virer</span>`:''].filter(Boolean).join(' · ');
+  return `<button class="item" data-bud="${esc(b.bid)}"><span class="tag t-${b.type}"></span><div class="sp"><div class="t">${esc(b.nom)}</div><div class="m">${esc(sub)}${Math.abs(b.pending)>0.005?` · <span style="color:var(--color-warning)">${b.pending>0?'+':''}${eur(b.pending,2)} à la mise à jour</span>`:''}</div></div><div class="a num" style="${bVal(b)<-0.005?'color:var(--color-danger)':''}">${eur(bVal(b),2)}<small>${small}</small></div></button>`; };
 function visibleBudgets(){
   const all = Object.values(budgets()).filter(b => b.recent || Math.abs(b.solde) > 0.005);
   return { vis: all.filter(b=>isBudgetCompte(b.compte)), cachés: all.filter(b=>!isBudgetCompte(b.compte)) };
 }
 function budget(){
   const { vis, cachés } = visibleBudgets(), tot = vis.reduce((a,b)=>a+bVal(b),0), aVirer = vis.reduce((a,b)=>a+b.aVirer,0);
-  const vueSeg = `<div class="seg" role="group" aria-label="Vue" style="margin-top:12px;background:rgba(255,255,255,.15)">${[['general','Budget général'],['mois','Alloué en '+MCOURT[+cur.split('-')[1]-1]]].map(([k,n])=>`<button type="button" data-bv="${k}" aria-pressed="${budgetVue===k}">${n}</button>`).join('')}</div>`;
+  const vueSeg = `<div class="seg" role="group" aria-label="Vue" style="margin-top:12px">${[['general','Budget général'],['mois','Alloué en '+MCOURT[+cur.split('-')[1]-1]]].map(([k,n])=>`<button type="button" data-bv="${k}" aria-pressed="${budgetVue===k}">${n}</button>`).join('')}</div>`;
   const ajoute = vis.reduce((a,b)=>a+b.allocCur,0), dep = vis.reduce((a,b)=>a+b.depCur,0);
   const seg = `<div class="seg" role="group" aria-label="Regrouper">${[['compte','Par compte'],['nom','Par nom'],['type','Par type']].map(([k,n])=>`<button type="button" data-bm="${k}" aria-pressed="${budgetMode===k}">${n}</button>`).join('')}</div>`;
   const groups = (keyFn, subFn, order, labelFn = k=>k) => { const g = {}; vis.forEach(b=>{ const k = keyFn(b); (g[k] = g[k]||[]).push(b); });
@@ -386,9 +395,9 @@ function budget(){
   else if (budgetMode==='type') body = groups(b=>String(b.type), b=>b.compte + ' · ' + b.sec, ['0','1','2'], k=>typeName(+k));
   else { const q = budgetQ.toLowerCase(), L = vis.filter(b=>!q || (b.nom+' '+b.compte+' '+b.sec).toLowerCase().includes(q)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
     body = `<section class="card"><div class="field" style="margin-bottom:4px"><label for="bq">Rechercher</label><input id="bq" type="search" placeholder="Nom, compte ou rubrique" value="${esc(budgetQ)}"></div><div class="list">${L.map(b=>bItem(b, b.compte+' · '+b.sec)).join('') || '<p class="muted small">Aucun budget ne correspond.</p>'}</div></section>`; }
-  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):'Budget général (cumul de tous les mois)'}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
+  return `<div class="stack"><section class="card hero"><h3>${budgetVue==='mois'?'Alloué en '+mLabel(cur):(depart() ? 'Budget général (depuis ' + mLabel(depart()) + ')' : 'Budget général (cumul de tous les mois)')}</h3><div class="big num ${tot<-0.005?'neg':''}">${eur(tot,2)}</div>
     <div class="small" style="opacity:.9">${vis.length} budget${vis.length>1?'s':''} · ${budgetVue==='mois' ? (dep>0.005?eur(dep)+' dépensés · reste '+eur(ajoute-dep):'rien de dépensé') : (ajoute>0.005?'+'+eur(ajoute)+' ajoutés en '+mLabel(cur):'rien d\'ajouté en '+mLabel(cur))}${aVirer>0.005&&budgetVue!=='mois'?' · '+eur(aVirer)+' à virer':''}</div>
-    ${vueSeg}${vis.length?'<button class="btn ghost" id="initBud" style="margin-top:10px;width:100%;background:rgba(255,255,255,.92)">Saisir les montants actuels de mes comptes</button>':''}</section>
+    ${vueSeg}${vis.length?'<button class="btn on-hero" id="initBud" style="margin-top:10px;width:100%">Saisir les montants actuels de mes comptes</button>':''}</section>
   ${virMoisCard()}
   <button class="add" id="newBud" style="margin:0">+ Ajouter un budget</button>
   <p class="muted small" style="margin:0 4px">Touchez un budget pour ajouter une dépense ou une entrée, modifier son budget général ou le renommer.</p>
@@ -433,14 +442,44 @@ function conseils(){
   const chip = {fort:'<span class="chip c-bad">Priorité</span>', moyen:'<span class="chip c-warn">À étudier</span>', info:'<span class="chip c-ok">Bon réflexe</span>'};
   return `<div class="stack"><section class="card hero"><h3>Économies possibles en ${mLabel(cur)}</h3><div class="big num">≈ ${eur(total)} <span style="font-size:18px;font-weight:600">/ mois</span></div>
     <div class="small" style="opacity:.9">soit environ ${eur(total*12)} par an mis de côté en plus</div>
-    <div class="flow" style="height:10px"><i style="width:${Math.min(tauxNow,1)*100}%;background:#9FE3C9"></i><i style="width:${Math.min(tauxNew-tauxNow,1)*100}%;background:#F7E27A"></i></div>
+    <div class="flow" style="height:10px"><i style="width:${Math.min(tauxNow,1)*100}%;background:var(--chart-1)"></i><i style="width:${Math.min(tauxNew-tauxNow,1)*100}%;background:var(--chart-5)"></i></div>
     <div class="small">Taux d'épargne : <b>${pct(tauxNow,1)}</b> aujourd'hui, <b>${pct(tauxNew,1)}</b> si tout est appliqué.</div></section>
   ${envShare>.3?`<div class="note">Les envies représentent ${pct(envShare)} des revenus pour une cible de 30 %, soit ${eur((envShare-.3)*R)} au-dessus par mois.</div>`:''}
-  ${tips.map(t=>{ const g = Object.values(t.g).reduce((a,b)=>a+b,0); return `<section class="card"><div class="row" style="align-items:flex-start"><h2 class="sp">${esc(t.t)}</h2>${g>0.5?`<div class="total num" style="font-size:18px;color:var(--ok);white-space:nowrap">+${eur(g)}<span class="small muted" style="font-family:var(--body);font-weight:500"> /mois</span></div>`:''}</div>${chip[t.lvl]}
+  ${tips.map(t=>{ const g = Object.values(t.g).reduce((a,b)=>a+b,0); return `<section class="card"><div class="row" style="align-items:flex-start"><h2 class="sp">${esc(t.t)}</h2>${g>0.5?`<div class="total num" style="font-size:18px;color:var(--color-success);white-space:nowrap">+${eur(g)}<span class="small muted" style="font-family:var(--font-body);font-weight:500"> /mois</span></div>`:''}</div>${chip[t.lvl]}
     <p class="small" style="margin:10px 0 0">${t.html?t.d:esc(t.d)}</p>
     ${t.l.length?`<div class="chips" style="margin-top:10px">${t.l.slice(0,8).map(l=>`<span class="pill num" style="cursor:default">${esc(l.nom)} · ${eur(l.v,0)}</span>`).join('')}${t.l.length>8?`<span class="pill">+${t.l.length-8}</span>`:''}</div>`:''}
-    ${t.a?`<p class="small muted" style="margin:10px 0 0"><b style="color:var(--ink)">Comment faire :</b> ${esc(t.a)}</p>`:''}</section>`; }).join('')}
+    ${t.a?`<p class="small muted" style="margin:10px 0 0"><b style="color:var(--color-text)">Comment faire :</b> ${esc(t.a)}</p>`:''}</section>`; }).join('')}
   <p class="muted small" style="margin:0 4px">Estimations à partir de vos lignes de budget et d'hypothèses simples, indiquées sur chaque carte. Une même ligne n'est comptée qu'une fois dans le total.</p></div>`;
+}
+
+/* ---------- Point de départ ---------- */
+function archiveView(){
+  return `<div class="card empty"><h2>${mLabel(cur).replace(/^./, x => x.toUpperCase())} est archivé</h2><p class="muted small">Le budget démarre en ${mLabel(depart())}. Les mois d'avant sont gardés mais ne comptent plus dans les budgets ni dans le Bilan.</p>
+  <div class="stack mt-3"><button class="btn" data-gomois="${depart()}">Aller à ${mLabel(depart())}</button></div></div>`;
+}
+function departCard(){
+  const d = depart();
+  return `<section class="card"><h2>Point de départ</h2>
+  <p class="muted small mt-1 mb-3">${d ? `Le budget démarre en <b>${mLabel(d)}</b>. Les mois d'avant sont archivés : ils ne comptent plus, mais rien n'est effacé.` : 'Choisissez le mois où vous commencez vraiment avec l\'appli. Les mois d\'avant ne compteront plus dans les budgets, les soldes et le Bilan. Rien n\'est effacé.'}</p>
+  <div class="row"><button class="btn" id="departBtn">${d ? 'Changer le point de départ' : 'Débuter avec l\'appli'}</button>${d ? '<button class="btn ghost" id="departOff">Retirer</button>' : ''}</div></section>`;
+}
+function openDepart(off){
+  const d = off ? '' : cur, avant = k => d ? k < d : false;
+  const nM = Object.keys(RAW.months).filter(avant).length, nMv = RAW.mvts.filter(x => avant(x.mois||'')).length;
+  sheet(off ? `<h2>Retirer le point de départ ?</h2><p class="muted small">Tous les mois archivés comptent de nouveau dans les budgets, les soldes et le Bilan, sur les deux téléphones.</p>
+    <div class="navsteps"><button class="btn ghost" id="dCancel">Annuler</button><button class="btn sp" id="dOk">Retirer</button></div>`
+  : `<h2>Débuter en ${mLabel(d)} ?</h2>
+    <p class="small">Le budget démarre au mois affiché en haut de l'écran (changez de mois avec les flèches avant d'ouvrir ce réglage).</p>
+    <div class="note mb-3">${nM ? `<b>${nM} mois</b> avant ${mLabel(d)}` : 'Aucun mois'} et <b>${nMv} dépense${nMv>1?'s':''} ou entrée${nMv>1?'s':''}</b> ne compteront plus. Les soldes des budgets repartent de ${mLabel(d)}. Rien n'est effacé : vous pourrez retirer le point de départ ici.</div>
+    <p class="muted small">Ensuite, dans Budget, utilisez « Saisir les montants actuels de mes comptes » pour repartir des vrais soldes.</p>
+    <div class="navsteps"><button class="btn ghost" id="dCancel">Annuler</button><button class="btn sp" id="dOk">Débuter en ${mLabel(d)}</button></div>`, true);
+  $('#dCancel').onclick = closeSheet;
+  $('#dOk').onclick = async () => {
+    const np = clone(P()); if (d) np.moisDepart = d; else delete np.moisDepart;
+    await setDoc(doc(db, FOYER), { parametres:np }, { merge:true });
+    await journal({ action:'Point de départ', champ:'Mois de départ', ancien:depart(), nouveau:d, texte: d ? 'a fixé le début du budget en ' + mLabel(d) : 'a retiré le point de départ du budget' });
+    F.params = np; applyDepart(); closeSheet(); render(); pushSoldes(); toast(d ? 'Le budget démarre en ' + mLabel(d) + '.' : 'Tous les mois comptent de nouveau.');
+  };
 }
 
 /* ---------- Réglages ---------- */
@@ -449,20 +488,21 @@ const LISTES = {
   typesPrelevement:{t:'Types de prélèvement', h:'Charges fixes, mensualisation, variables, provisions…', champs:[['prelevements','typePrel']]},
   sources:{t:'Sources de revenus', h:'Proposées quand vous ajoutez un revenu.', champs:[['revenus','source']]},
   enveloppes:{t:'Noms d\'enveloppes', h:'Proposés quand vous ajoutez une enveloppe. Pour renommer un budget existant, passez par l\'onglet Budget.', champs:[['epargne','enveloppe']]},
-  groupes:{t:'Groupes', h:'Foyer, maison, appartement… Les 3 premiers ne changent pas de place.', champs:[['revenus','groupe'],['prelevements','groupe']], fixes:3},
+  groupes:{t:'Groupes', h:'Foyer, maison, appartement… Les 3 premiers ne changent pas de place. Le 3e est le groupe locatif : ses loyers et ses charges donnent le net locatif.', champs:[['revenus','groupe'],['prelevements','groupe']], fixes:3},
   parties:{t:'Rubriques du parcours', h:'Renommez-les librement. Leur ordre reste fixe.', champs:[], fixes:3, renommerSeul:true},
   types:{t:'Types de dépense', h:'Besoin, envie, épargne : ils alimentent la règle 50/30/20.', champs:[], fixes:3, renommerSeul:true},
 };
 function reglages(){
   const p = P();
-  const list = key => { const L = LISTES[key]; return `<section class="card"><h2>${L.t}</h2><p class="muted small" style="margin:4px 0 10px">${L.h}</p><div class="chips">${(p[key]||[]).map((v,i)=>`<button class="pill" data-ren="${key}" data-i="${i}" ${key==='comptes'&&isBudgetCompte(v)&&Array.isArray(p.comptesBudget)?'style="border-color:var(--accent);color:var(--accent);font-weight:600"':''}>${key==='comptes'&&Array.isArray(p.comptesBudget)&&isBudgetCompte(v)?'● ':''}${esc(v)}</button>`).join('')}${L.renommerSeul?'':`<button class="pill addp" data-newl="${key}">+ Ajouter</button>`}</div></section>`; };
+  const list = key => { const L = LISTES[key]; return `<section class="card"><h2>${L.t}</h2><p class="muted small" style="margin:4px 0 10px">${L.h}</p><div class="chips">${(p[key]||[]).map((v,i)=>`<button class="pill" data-ren="${key}" data-i="${i}" ${key==='comptes'&&isBudgetCompte(v)&&Array.isArray(p.comptesBudget)?'style="border-color:var(--color-primary);color:var(--color-primary);font-weight:600"':''}>${key==='comptes'&&Array.isArray(p.comptesBudget)&&isBudgetCompte(v)?'● ':''}${esc(v)}</button>`).join('')}${L.renommerSeul?'':`<button class="pill addp" data-newl="${key}">+ Ajouter</button>`}</div></section>`; };
   const notifState = !('Notification' in self) ? 'Ce navigateur ne gère pas les notifications.' : Notification.permission==='granted' ? 'Activées sur ce téléphone.' : Notification.permission==='denied' ? 'Bloquées : autorisez-les dans les réglages du téléphone (Chrome > Notifications).' : 'Pas encore activées sur ce téléphone.';
   return `<div class="stack">
   <section class="card"><h2>Notifications</h2><p class="muted small" style="margin:4px 0 10px">${notifState} Vous êtes prévenu quand ${other()} envoie le budget ou ajoute une dépense.</p>${'Notification' in self && Notification.permission!=='denied'?`<button class="btn" id="notifBtn">${Notification.permission==='granted'?'Réenregistrer ce téléphone':'Activer les notifications'}</button>`:''}</section>
+  ${departCard()}
   ${['parties','comptes','typesPrelevement','types','sources','enveloppes','groupes'].map(list).join('')}
   <section class="card"><h2>Fichier Excel sur Google Drive</h2><p class="muted small" style="margin:4px 0 10px">Chaque budget envoyé, chaque dépense et chaque renommage sont recopiés dans le Google Sheet « Budget Familial MARQUET ».</p><span class="chip ${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'c-ok':'c-warn'}">${CFG.scriptUrl && !CFG.scriptUrl.startsWith('A_REMPLIR')?'Relié':'Pas encore relié'}</span></section>
   <section class="card log"><h2>Historique</h2>${F.journal.length?`<div class="list">${F.journal.map(logItem).join('')}</div>`:'<p class="muted small" style="margin:6px 0 0">Rien pour l\'instant.</p>'}</section>
-  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 12.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
+  <section class="card"><h2>Compte</h2><p class="muted small" style="margin:4px 0 10px">Connecté en tant que ${esc(F.nom)} (${esc(F.user.email)}). Version de l'appli : 14.</p><button class="btn ghost" id="logout">Se déconnecter</button></section>
   </div>`;
 }
 
@@ -481,6 +521,9 @@ function bindView(){
   v.querySelectorAll('[data-vir]').forEach(b=>b.onclick=()=>setVirement(b.dataset.vir, true));
   v.querySelectorAll('[data-virundo]').forEach(b=>b.onclick=()=>{ if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent='Remettre ?'; return; } setVirement(b.dataset.virundo, false); });
   const ib = $('#initBud'); if (ib) ib.onclick = openInit;
+  const db1 = $('#departBtn'); if (db1) db1.onclick = () => openDepart(false);
+  const db2 = $('#departOff'); if (db2) db2.onclick = () => openDepart(true);
+  v.querySelectorAll('[data-gomois]').forEach(b=>b.onclick=()=>{ cur = b.dataset.gomois; render(); });
   const gb = $('#goBud'); if (gb) gb.onclick = () => { view = 'comptes'; budgetVue = 'general'; render(); window.scrollTo({top:0}); };
   const nbu = $('#newBud'); if (nbu) nbu.onclick = openNewBudget;
   v.querySelectorAll('[data-send]').forEach(b=>b.onclick=openSend);
@@ -504,7 +547,7 @@ const ONGLET = { rev:'Revenus', env:'Épargne', prel:'Prélèvements', rep:'Rép
 const nameOf = (kind, x) => kind==='rev' ? x.source : kind==='env' ? x.enveloppe : kind==='prel' ? x.nom : x.poste;
 function summary(kind, x){ const c = calc(cur);
   if (kind==='rev') return eur(x.montant,2);
-  if (kind==='env') return eur((+x.montant||0) + (+x.pct||0)*c.R, 2);
+  if (kind==='env') return eur((+x.montant||0) + (+x.pct||0)*c.base, 2);
   if (kind==='rep') return pct(x.pct,1);
   return eur(mens(x),2) + ' / mois'; }
 
@@ -529,15 +572,15 @@ function openEditor(kind, id, opt = {}){
     <div class="row" style="margin-top:6px">${isNew?'':'<button type="button" class="btn danger" id="del">Supprimer</button>'}<span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn" type="submit">Enregistrer</button></div></form>`);
   const live = () => { const c = calc(cur), o = $('#f-calc'); if (!o) return;
     if (kind==='prel') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0)/(FREQ[$('#f-freq').value]||1), 2) + ' à prévoir chaque mois.';
-    else if (kind==='env') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0) + (+$('#f-pct').value||0)/100*c.R, 2) + ' ce mois-ci.';
-    else { const others = c.m.repartition.filter(r=>r.id!==it.id).reduce((a,r)=>a+(+r.pct||0),0), pv = (+$('#f-pct').value||0)/100; o.textContent = 'Soit ' + eur(pv*Math.max(c.reste,0),2) + ' ce mois-ci. Total réparti : ' + pct(others+pv,1) + (others+pv>1.0005?' (au-dessus de 100 %)':''); o.style.color = others+pv>1.0005?'var(--bad)':''; } };
+    else if (kind==='env') o.textContent = 'Soit ' + eur((+$('#f-montant').value||0) + (+$('#f-pct').value||0)/100*c.base, 2) + ' ce mois-ci.';
+    else { const others = c.m.repartition.filter(r=>r.id!==it.id).reduce((a,r)=>a+(+r.pct||0),0), pv = (+$('#f-pct').value||0)/100; o.textContent = 'Soit ' + eur(pv*Math.max(c.reste,0),2) + ' ce mois-ci. Total réparti : ' + pct(others+pv,1) + (others+pv>1.0005?' (au-dessus de 100 %)':''); o.style.color = others+pv>1.0005?'var(--color-danger)':''; } };
   document.querySelectorAll('#ed input, #ed select').forEach(i=>i.addEventListener('input',live)); live();
   $('#cancel').onclick = closeSheet;
   const del = $('#del'); if (del) del.onclick = () => { if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent='Confirmer'; return; }
     const a2 = ensureDraft()[TAB[kind]]; a2.splice(a2.findIndex(x=>x.id===it0.id),1); closeSheet();
     draftChange({ action:'Suppression', onglet:ONGLET[kind], ligneId:it0.id, champ:'', ancien:nameOf(kind,it0), nouveau:'', texte:'a supprimé « ' + nameOf(kind,it0) + ' »' }); };
   $('#ed').onsubmit = async e => { e.preventDefault();
-    const nom = $('#f-nom').value.trim(); if (!nom) { $('#f-nom').focus(); $('#f-nom').style.borderColor='var(--bad)'; return; }
+    const nom = $('#f-nom').value.trim(); if (!nom) { $('#f-nom').focus(); $('#f-nom').style.borderColor='var(--color-danger)'; return; }
     const n = {...it, [nomField[0]]:nom, note:$('#f-note').value.trim(), par:F.nom, le:Date.now()};
     if (kind==='rev') { n.montant = +$('#f-montant').value||0; n.groupe = $('#f-groupe').value; n.compte = $('#f-compte').value; }
     else { n.compte = $('#f-compte').value; n.type = +$('#f-type').value; }
@@ -546,7 +589,7 @@ function openEditor(kind, id, opt = {}){
     if (kind==='rep') n.pct = (+$('#f-pct').value||0)/100;
     if (kind==='env' || kind==='rep' || (kind==='prel' && n.partie===2)) { // ligne-budget : garder le même budget même si le nom change
       if (!n.bid) { if (it0) n.bid = bidOf(it0, nameOf(kind, it0)); else { const ex = Object.values(budgets()).find(b=>slug(b.nom)===slug(nom)); n.bid = ex ? ex.bid : 'b-' + slug(nom); } } }
-    if (kind==='rep') { const others = calc(cur).m.repartition.filter(r=>r.id!==n.id).reduce((a,r)=>a+(+r.pct||0),0); if (others + n.pct > 1.0005) { $('#f-pct').style.borderColor='var(--bad)'; toast('La répartition dépasserait 100 %. Baissez ce pourcentage ou un autre.'); return; } }
+    if (kind==='rep') { const others = calc(cur).m.repartition.filter(r=>r.id!==n.id).reduce((a,r)=>a+(+r.pct||0),0); if (others + n.pct > 1.0005) { $('#f-pct').style.borderColor='var(--color-danger)'; toast('La répartition dépasserait 100 %. Baissez ce pourcentage ou un autre.'); return; } }
     const before = it0 ? summary(kind,it0) : '', after = summary(kind,n), init = opt.fromBudget ? Math.round(numIn($('#f-init').value)*100)/100 : 0;
     const a2 = ensureDraft()[TAB[kind]], i2 = a2.findIndex(x=>x.id===n.id); if (i2>=0) a2[i2] = n; else a2.push(n);
     closeSheet();
@@ -582,13 +625,13 @@ function openSend(){
   <div class="kpis" style="margin-bottom:12px">
    <div class="card kpi" style="box-shadow:none"><h3>Revenus</h3><div class="v num" style="font-size:20px">${eur(c.R)}</div></div>
    <div class="card kpi" style="box-shadow:none"><h3>Ajouté aux budgets</h3><div class="v num" style="font-size:20px">${dTot>=0?'+':''}${eur(dTot)}</div></div>
-   <div class="card kpi" style="box-shadow:none"><h3>Reste</h3><div class="v num" style="font-size:20px;${c.reste<0?'color:var(--bad)':''}">${eur(c.reste)}</div></div>
-   <div class="card kpi" style="box-shadow:none"><h3>Réparti</h3><div class="v num" style="font-size:20px;${over?'color:var(--bad)':''}">${pct(c.pctTot)}</div></div></div>
+   <div class="card kpi" style="box-shadow:none"><h3>Reste</h3><div class="v num" style="font-size:20px;${c.reste<0?'color:var(--color-danger)':''}">${eur(c.reste)}</div></div>
+   <div class="card kpi" style="box-shadow:none"><h3>Réparti</h3><div class="v num" style="font-size:20px;${over?'color:var(--color-danger)':''}">${pct(c.pctTot)}</div></div></div>
   ${delta.length?`<h3 style="margin-bottom:4px">Budgets crédités</h3><div class="list" style="margin-bottom:12px">${delta.slice(0,10).map(x=>`<div class="item" style="cursor:default;padding:8px 0"><div class="sp small">${esc(x.nom)}</div><b class="num small">${x.v>0?'+':''}${eur(x.v,2)}</b></div>`).join('')}${delta.length>10?`<p class="muted small">et ${delta.length-10} autre(s)</p>`:''}</div>`:'<p class="muted small" style="margin-bottom:12px">Aucun montant de budget ne change.</p>'}
   ${L.length?`<h3 style="margin-bottom:4px">${L.length} modification${L.length>1?'s':''}</h3>
   <div class="list" style="margin-bottom:12px">${L.slice(-6).reverse().map(l=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(l.par)}">${esc(l.par[0])}</span><div class="sp small"><b>${esc(l.par)}</b> ${esc(l.texte)}</div></div>`).join('')}${L.length>6?`<p class="muted small">et ${L.length-6} autre(s)</p>`:''}</div>`:''}
   ${(() => { const V = virComptes(monthData(cur)).filter(x=>x.net>0); return V.length ? `<h3 style="margin-bottom:4px">Virements à faire</h3><div class="list" style="margin-bottom:12px">${V.map(x=>`<div class="item" style="cursor:default;padding:8px 0"><div class="sp small">${esc(x.compte)}</div><b class="num small">${eur(x.net,2)}</b></div>`).join('')}</div>` : ''; })()}
-  ${over?'<div class="note" style="color:var(--bad);margin-bottom:12px">La répartition du reste dépasse 100 %. Corrigez-la avant de continuer.</div>':''}
+  ${over?'<div class="note" style="color:var(--color-danger);margin-bottom:12px">La répartition du reste dépasse 100 %. Corrigez-la avant de continuer.</div>':''}
   ${c.reste<0?'<div class="note" style="margin-bottom:12px">Attention : les dépenses prévues dépassent les revenus de '+eur(-c.reste,2)+'.</div>':''}
   <div class="row">${F.drafts[cur]?'<button class="btn danger" id="discard">Annuler mes modifications</button>':''}<span class="sp"></span><button class="btn ghost" id="cancel">Plus tard</button><button class="btn" id="confirmSend" ${over?'disabled':''}>Confirmer</button></div>`);
   $('#cancel').onclick = closeSheet;
@@ -612,11 +655,11 @@ function openBudget(bid, again){
   let sens = 'Dépense';
   sheet(`<div class="row" style="align-items:flex-start"><div class="sp"><h2>${esc(b.nom)}</h2><div class="muted small">${esc(b.compte)} · ${esc(b.sec)}</div></div><span class="tag t-${b.type}" style="width:10px;height:36px"></span></div>
   <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:14px 0 8px">
-    <div><h3>Budget général</h3><div class="num" style="font-weight:700;font-size:19px;color:${b.solde<-0.005?'var(--bad)':'var(--ok)'}">${eur(b.solde,2)}</div></div>
-    <div><h3>Ajouté en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.allocCur,2)}</div>${Math.abs(b.pending)>0.005?`<div class="small num" style="color:var(--warn)">${b.pending>0?'+':''}${eur(b.pending,2)} en attente</div>`:''}</div>
+    <div><h3>Budget général</h3><div class="num" style="font-weight:700;font-size:19px;color:${b.solde<-0.005?'var(--color-danger)':'var(--color-success)'}">${eur(b.solde,2)}</div></div>
+    <div><h3>Ajouté en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.allocCur,2)}</div>${Math.abs(b.pending)>0.005?`<div class="small num" style="color:var(--color-warning)">${b.pending>0?'+':''}${eur(b.pending,2)} en attente</div>`:''}</div>
     <div><h3>Dépensé en ${MCOURT[+cur.split('-')[1]-1]}</h3><div class="num" style="font-weight:700;font-size:17px">${eur(b.depCur,2)}</div></div></div>
-  ${b.allocCur>0.005?`<div class="pctmeter"><i style="width:${Math.min(used,1)*100}%;background:${used>1?'var(--bad)':used>.85?'var(--warn)':'var(--ok)'}"></i></div><p class="small muted" style="margin:0 0 14px">${pct(used)} de l'ajout du mois dépensé.</p>`:'<div style="height:10px"></div>'}
-  <form id="mvf" class="card" style="box-shadow:none;background:var(--bg)">
+  ${b.allocCur>0.005?`<div class="pctmeter"><i style="width:${Math.min(used,1)*100}%;background:${used>1?'var(--color-danger)':used>.85?'var(--color-warning)':'var(--color-success)'}"></i></div><p class="small muted" style="margin:0 0 14px">${pct(used)} de l'ajout du mois dépensé.</p>`:'<div style="height:10px"></div>'}
+  <form id="mvf" class="card" style="box-shadow:none;background:var(--color-bg)">
     <div class="seg" id="mvsens" style="margin-bottom:12px"><button type="button" data-s="Dépense" aria-pressed="true">− Dépense</button><button type="button" data-s="Entrée" aria-pressed="false">+ Entrée d'argent</button></div>
     <div class="two"><div class="field"><label for="mv-nom">Nom</label><input id="mv-nom" placeholder="Ex. Carrefour" autocomplete="off"></div><div class="field"><label for="mv-mt">Montant (€)</label><input id="mv-mt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00"></div></div>
     <div class="field" id="mv-payw"><label for="mv-pay">Qui a payé ?</label><select id="mv-pay"><option value="">Choisir…</option><option value="Jimmy">Jimmy : à lui rembourser par virement</option><option value="Jennifer">Jennifer : à lui rembourser par virement</option><option value="Compte">Payé directement depuis ${esc(b.compte)}</option></select></div>
@@ -624,7 +667,7 @@ function openBudget(bid, again){
   ${Object.keys(b.hist).length?`<details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">Ajouts par mois (${Object.keys(b.hist).length})</summary><div class="list">${Object.entries(b.hist).sort((x,y)=>y[0].localeCompare(x[0])).map(([k,v])=>`<div class="item" style="cursor:default;padding:6px 0"><div class="sp small">${mLabel(k)}</div><b class="num small">+${eur(v,2)}</b></div>`).join('')}${Math.abs(b.ajust)>0.005?`<div class="item" style="cursor:default;padding:6px 0"><div class="sp small">Corrections</div><b class="num small">${b.ajust>0?'+':'−'}${eur(Math.abs(b.ajust),2)}</b></div>`:''}</div></details>`:''}
   <div class="row" style="margin:12px 0 0;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="fixSolde">Modifier le budget général</button><button class="btn ghost" id="renBud">Renommer</button>${b.line?'<button class="btn ghost" id="planEdit">Montant du mois</button>':''}</div>
   <h3 style="margin:16px 0 2px">Mouvements</h3>
-  <div class="list">${b.mv.length ? b.mv.slice(0,40).map(x=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(x.par)}">${esc((x.par||'?')[0])}</span><div class="sp"><div class="t">${esc(x.nom)}</div><div class="m">${new Date(x.le).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})} · ${esc(x.par)}${x.payePar&&x.payePar!=='Compte'?' · payé par '+esc(x.payePar)+(x.statut==='aFaire'?' · <span style="color:var(--warn)">virement à faire</span>':' · remboursé'):''}</div></div><div class="a num" style="color:${x.sens==='Dépense'?'var(--ink)':'var(--ok)'}">${x.sens==='Dépense'?'−':'+'}${eur(x.montant,2)}</div><button class="btn ghost" style="padding:6px 10px" data-mvdel="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`).join('') : '<p class="muted small">Aucun mouvement pour l\'instant.</p>'}</div>
+  <div class="list">${b.mv.length ? b.mv.slice(0,40).map(x=>`<div class="item" style="cursor:default"><span class="avatar av-${esc(x.par)}">${esc((x.par||'?')[0])}</span><div class="sp"><div class="t">${esc(x.nom)}</div><div class="m">${new Date(x.le).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})} · ${esc(x.par)}${x.payePar&&x.payePar!=='Compte'?' · payé par '+esc(x.payePar)+(x.statut==='aFaire'?' · <span style="color:var(--color-warning)">virement à faire</span>':' · remboursé'):''}</div></div><div class="a num" style="color:${x.sens==='Dépense'?'var(--color-text)':'var(--color-success)'}">${x.sens==='Dépense'?'−':'+'}${eur(x.montant,2)}</div><button class="btn ghost" style="padding:6px 10px" data-mvdel="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`).join('') : '<p class="muted small">Aucun mouvement pour l\'instant.</p>'}</div>
   <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn ghost" id="cancel">Fermer</button></div>`, again);
   document.querySelectorAll('#mvsens button').forEach(x=>x.onclick=()=>{ sens=x.dataset.s; document.querySelectorAll('#mvsens button').forEach(y=>y.setAttribute('aria-pressed',y===x)); $('#mvok').textContent = sens==='Dépense'?'Ajouter la dépense':'Ajouter l\'entrée d\'argent'; $('#mv-payw').hidden = sens!=='Dépense'; });
   $('#cancel').onclick = closeSheet;
@@ -632,13 +675,13 @@ function openBudget(bid, again){
   $('#fixSolde').onclick = () => openFixSolde(bid);
   $('#renBud').onclick = () => openRenameBudget(bid);
   $('#mvf').onsubmit = async e => { e.preventDefault(); const nom = $('#mv-nom').value.trim(), mt = Math.round(Math.abs(+$('#mv-mt').value||0)*100)/100;
-    if (!nom) { $('#mv-nom').style.borderColor='var(--bad)'; $('#mv-nom').focus(); return; }
-    if (!mt) { $('#mv-mt').style.borderColor='var(--bad)'; $('#mv-mt').focus(); return; }
-    const pay = $('#mv-pay').value; if (sens==='Dépense' && !pay) { $('#mv-pay').style.borderColor='var(--bad)'; $('#mv-pay').focus(); toast('Indiquez qui a payé.'); return; }
+    if (!nom) { $('#mv-nom').style.borderColor='var(--color-danger)'; $('#mv-nom').focus(); return; }
+    if (!mt) { $('#mv-mt').style.borderColor='var(--color-danger)'; $('#mv-mt').focus(); return; }
+    const pay = $('#mv-pay').value; if (sens==='Dépense' && !pay) { $('#mv-pay').style.borderColor='var(--color-danger)'; $('#mv-pay').focus(); toast('Indiquez qui a payé.'); return; }
     const extra = sens==='Dépense' ? (pay==='Compte' ? { payePar:'Compte' } : { payePar:pay, statut:'aFaire' }) : {};
     const p = addMvt(b, nom, sens, mt, extra); openBudget(bid, true); await p;
     if (extra.statut) toast('Ajouté aux virements à faire : ' + eur(mt,2) + ' à ' + pay + '.'); };
-  document.querySelectorAll('[data-mvdel]').forEach(x=>x.onclick=async ()=>{ if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent='Suppr. ?'; x.style.color='var(--bad)'; return; }
+  document.querySelectorAll('[data-mvdel]').forEach(x=>x.onclick=async ()=>{ if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent='Suppr. ?'; x.style.color='var(--color-danger)'; return; }
     const m = F.mvts.find(y=>y.id===x.dataset.mvdel); F.mvts = F.mvts.filter(y=>y!==m); render(); openBudget(bid, true);
     await deleteDoc(ref('mouvements', m.id));
     await journal({ action:'Suppression', onglet:'Mouvements', ligneId:m.id, ancien:m.nom, texte:'a supprimé le mouvement « ' + m.nom + ' » sur ' + b.nom });
@@ -663,7 +706,7 @@ function openInit(){
   sheet(`<h2 style="margin-bottom:6px">Montants actuels</h2><p class="muted small" style="margin:0 0 12px">Recopiez ce qu'il y a réellement sur vos comptes pour chaque budget. Pour un montant négatif, touchez ±. Seuls les montants changés sont enregistrés, comme des corrections visibles dans l'historique.</p>
   <form id="ini">${Object.keys(g).sort((a,b)=>a.localeCompare(b,'fr')).map(c=>`<h3 style="margin:14px 0 6px">${esc(c)}</h3>${g[c].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(b=>`<div class="row" style="gap:10px;margin-bottom:8px"><label class="sp small" for="ini-${esc(b.bid)}">${esc(b.nom)}</label><input id="ini-${esc(b.bid)}" data-ini="${esc(b.bid)}" type="text" inputmode="decimal" autocomplete="off" value="${b.solde.toFixed(2).replace('.',',')}" style="width:110px;text-align:right"><button type="button" class="btn ghost" data-neg="ini-${esc(b.bid)}" aria-label="Changer le signe (positif / négatif)" style="padding:8px 12px;font-size:16px">±</button></div>`).join('')}`).join('')}
   <p class="small muted" id="ini-n" style="margin:10px 0"></p>
-  <div class="row" style="position:sticky;bottom:0;background:var(--surface);padding:8px 0"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
+  <div class="row" style="position:sticky;bottom:0;background:var(--color-surface);padding:8px 0"><span class="sp"></span><button type="button" class="btn ghost" id="cancel">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
   const B = budgets(), diff = () => [...document.querySelectorAll('[data-ini]')].map(i=>({ b:B[i.dataset.ini], d: Math.round((numIn(i.value) - B[i.dataset.ini].solde)*100)/100 })).filter(x=>Math.abs(x.d)>=0.01);
   const live = () => { const n = diff().length; $('#ini-n').textContent = n ? n + ' budget' + (n>1?'s':'') + ' modifié' + (n>1?'s':'') + '.' : 'Aucun changement.'; };
   document.querySelectorAll('[data-ini]').forEach(i=>i.oninput = live); live();
@@ -769,7 +812,7 @@ function renameList(key, i){
 
 function monthPicker(){
   let y = +cur.split('-')[0];
-  const draw = () => { $('#mp').innerHTML = `<div class="row"><button class="btn ghost" id="py" aria-label="Année précédente">‹</button><div class="sp" style="text-align:center;font-family:var(--display);font-weight:700;font-size:20px">${y}</div><button class="btn ghost" id="ny" aria-label="Année suivante">›</button></div>
+  const draw = () => { $('#mp').innerHTML = `<div class="row"><button class="btn ghost" id="py" aria-label="Année précédente">‹</button><div class="sp" style="text-align:center;font-family:var(--font-display);font-weight:700;font-size:20px">${y}</div><button class="btn ghost" id="ny" aria-label="Année suivante">›</button></div>
     <div class="mgrid">${MOIS.map((m,i)=>{ const k = y+'-'+String(i+1).padStart(2,'0'); return `<button data-k="${k}" class="${monthData(k)?'has':''} ${k===cur?'cur':''}">${MCOURT[i]}</button>`; }).join('')}</div>
     <p class="muted small" style="margin:12px 0 0">Un point vert indique un mois déjà budgété.</p>`;
     $('#py').onclick=()=>{y--;draw();}; $('#ny').onclick=()=>{y++;draw();};
@@ -797,28 +840,36 @@ async function enableNotifications(){
 let unsubs = [];
 function loginScreen(msg){
   $('#main').hidden = true; const l = $('#login'); l.hidden = false;
-  l.innerHTML = `<div class="login"><div><svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="20" fill="var(--accent)"/><rect x="17" y="34" width="9" height="22" rx="4.5" fill="#F2F5F3"/><rect x="31" y="26" width="9" height="30" rx="4.5" fill="#F2F5F3"/><rect x="45" y="16" width="9" height="40" rx="4.5" fill="#F7E27A"/></svg></div>
+  l.innerHTML = `<div class="login"><div><svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="20" fill="var(--color-primary)"/><rect x="17" y="34" width="9" height="22" rx="4.5" fill="var(--color-logo)"/><rect x="31" y="26" width="9" height="30" rx="4.5" fill="var(--color-logo)"/><rect x="45" y="16" width="9" height="40" rx="4.5" fill="var(--color-logo-accent)"/></svg></div>
   <h1>Budget Marquet</h1><p class="muted">Le budget de Jimmy et Jennifer, synchronisé sur vos deux téléphones.</p>
   <div><button class="btn" id="gLogin"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Se connecter avec Google</button></div>
-  <p class="small muted">Seuls les comptes Google de Jimmy et Jennifer ont accès aux données.</p>${msg?`<div class="note" style="color:var(--bad)">${esc(msg)}</div>`:''}</div>`;
+  <p class="small muted">Seuls les comptes Google de Jimmy et Jennifer ont accès aux données.</p>${msg?`<div class="note" style="color:var(--color-danger)">${esc(msg)}</div>`:''}</div>`;
   $('#gLogin').onclick = async () => { const pr = new GoogleAuthProvider(); pr.setCustomParameters({ prompt:'select_account' });
     try { await signInWithPopup(auth, pr); } catch (e) { if (/popup/.test(e.code||'')) await signInWithRedirect(auth, pr); else loginScreen('Connexion impossible : ' + e.message); } };
 }
 function whoScreen(){
   const l = $('#login'); l.hidden = false; $('#main').hidden = true;
   l.innerHTML = `<div class="login"><h1>Qui êtes-vous ?</h1><p class="muted">Connecté avec ${esc(F.user.email)}. Ce choix sert à signer vos modifications et à prévenir l'autre.</p>
-  <div class="stack"><button class="btn" data-who="Jimmy">Je suis Jimmy</button><button class="btn" data-who="Jennifer" style="background:var(--envie)">Je suis Jennifer</button></div></div>`;
+  <div class="stack"><button class="btn" data-who="Jimmy">Je suis Jimmy</button><button class="btn" data-who="Jennifer" style="background:var(--color-envie)">Je suis Jennifer</button></div></div>`;
   l.querySelectorAll('[data-who]').forEach(b=>b.onclick = async () => { F.nom = b.dataset.who; await setDoc(ref('membres', F.user.uid), { nom:F.nom, email:F.user.email, majLe:Date.now() }, { merge:true }); start(); });
 }
 let loginMsg = '';
 function denied(){ unsubs.forEach(u=>u()); unsubs = []; loginMsg = 'Le compte ' + F.user.email + ' n\'est pas autorisé. Connectez-vous avec le compte Google de Jimmy ou de Jennifer.'; signOut(auth); }
+/* Point de départ : les mois et mouvements d'avant parametres.moisDepart sont gardés dans Firestore (archive)
+   mais ne sont jamais chargés dans F : ils ne comptent dans aucun calcul. Retirer le point de départ les fait revenir. */
+const RAW = { months:{}, drafts:{}, mvts:[] };
+const depart = () => P().moisDepart || '';
+function applyDepart(){
+  const d = depart(), keep = k => !d || k >= d, pick = o => Object.fromEntries(Object.entries(o).filter(([k]) => keep(k)));
+  F.months = pick(RAW.months); F.drafts = pick(RAW.drafts); F.mvts = RAW.mvts.filter(x => keep(x.mois||''));
+}
 function start(){
   $('#login').hidden = true; $('#main').hidden = false; render();
   const err = e => { if (e.code === 'permission-denied') denied(); else console.warn(e); };
-  unsubs.push(onSnapshot(doc(db, FOYER), s => { F.foyerOk = s.exists(); if (s.exists()) F.params = s.data().parametres; render(); }, err));
-  unsubs.push(onSnapshot(col('mois'), s => { F.months = {}; s.forEach(d => F.months[d.id] = d.data()); render(); }, err));
-  unsubs.push(onSnapshot(query(col('brouillons'), where('uid','==',F.user.uid)), s => { const nd = {}; s.forEach(d => { const x = d.data(); nd[x.mois] = x; }); F.drafts = nd; render(); }, err));
-  unsubs.push(onSnapshot(col('mouvements'), s => { F.mvts = []; s.forEach(d => F.mvts.push(d.data())); render(); }, err));
+  unsubs.push(onSnapshot(doc(db, FOYER), s => { F.foyerOk = s.exists(); if (s.exists()) F.params = s.data().parametres; applyDepart(); render(); }, err));
+  unsubs.push(onSnapshot(col('mois'), s => { RAW.months = {}; s.forEach(d => RAW.months[d.id] = d.data()); applyDepart(); render(); }, err));
+  unsubs.push(onSnapshot(query(col('brouillons'), where('uid','==',F.user.uid)), s => { const nd = {}; s.forEach(d => { const x = d.data(); nd[x.mois] = x; }); RAW.drafts = nd; applyDepart(); render(); }, err));
+  unsubs.push(onSnapshot(col('mouvements'), s => { RAW.mvts = []; s.forEach(d => RAW.mvts.push(d.data())); applyDepart(); render(); }, err));
   unsubs.push(onSnapshot(query(col('journal'), orderBy('le','desc'), limit(100)), s => { F.journal = []; s.forEach(d => F.journal.push(d.data())); render(); }, err));
   isSupported().then(ok => { if (ok && Notification.permission === 'granted') onMessage(getMessaging(app), m => toast((m.notification?.title||'') + ' · ' + (m.notification?.body||''))); });
 }
