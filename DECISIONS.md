@@ -2,6 +2,7 @@
 
 Une ligne par choix, la plus récente en haut. Format : `AAAA-MM-JJ — Choix : X plutôt que Y — Raison : …`
 
+- 2026-12-06 — Choix : tests avec le lanceur intégré de Node (`node --test`) qui recopient les fonctions de `app.js` dans un bac à sable, plutôt que de découper `app.js` en modules ou d'ajouter Jest/Vitest — Raison : aucune dépendance, aucun changement de l'appli en production ; GitHub Actions gratuit sur dépôt public. Le découpage de `app.js` reste à faire, une fois ces tests en place.
 - 2026-12-06 — Choix : le script convertit ses formules au réglage régional du Sheet (« ; » et « \ » en français, repéré sur la formule de C12) plutôt que d'exiger un Sheet réglé en anglais — Raison : le Sheet de Jimmy est en français ; Apps Script y lit et écrit les formules avec « ; », d'où « Erreur d'analyse » sur les nouvelles cases et 0 formule trouvée. Les colonnes Réel constaté / Reste du budget sont réécrites au passage.
 - 2026-12-06 — Choix : message de fin de `alignerBaseSheet` en toast (petit message du Sheet) plutôt qu'en fenêtre d'alerte — Raison : lancée depuis l'éditeur, la fenêtre attendait un clic dans le Sheet et la fonction finissait en « durée d'exécution dépassée » ; le message dit aussi combien de formules sont déjà sur la base.
 - 2026-12-06 — Choix (Jimmy) : hypothèses H1 à H7 du fichier Excel validées telles quelles ; Dette et Bourse mis de côté ; ancien fichier gardé et corrigé plutôt qu'abandonné — Raison : il sert de sauvegarde.

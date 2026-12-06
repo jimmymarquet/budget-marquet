@@ -12,6 +12,7 @@ description: Prépare une nouvelle version de l'appli Budget Marquet pour la mis
    - `app.js` : `const APP_VERSION = N+1;` (affiché dans l'en-tête et dans Réglages > Compte).
 3. Vérifier :
    - `node --check app.js` ne signale rien ;
+   - `node --test tests/*.test.mjs` et `node tests/verifier-depot.mjs` passent (les mêmes vérifications tournent sur GitHub à chaque PR) ;
    - chaque `var(--…)` utilisé dans `index.html` et `app.js` est défini dans le bloc `:root` de `index.html` ;
    - aucune couleur en dur (`#…`) hors du bloc des tokens (sauf le logo Google de l'écran de connexion) ;
    - aucune adresse e-mail réelle ni fichier `firestore.rules` dans le dépôt.
